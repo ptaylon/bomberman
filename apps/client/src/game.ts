@@ -6,6 +6,7 @@ import {
 } from "@estopim/shared";
 import { bombCanvas, carCanvas, characterCanvas, chestCanvas, drawTileset, flameCanvas, lookKey, pickupCanvas, tileIndex } from "./art";
 import type { Transport } from "./net";
+import { GamepadInput } from "./gamepad";
 import { sfx, toggleMute } from "./sound";
 import { ClientState, type ViewPlayer } from "./state";
 
@@ -52,6 +53,7 @@ export class WorldScene extends Phaser.Scene {
   private sendAcc = 0;
   private hookAnchors = new Map<string, { x: number; y: number }>();
   private hud!: HudScene;
+  private pad = new GamepadInput();
 
   constructor() {
     super("world");
@@ -89,6 +91,14 @@ export class WorldScene extends Phaser.Scene {
     this.scene.launch("hud");
     this.scene.bringToTop("hud");
     this.hud = this.scene.get("hud") as HudScene;
+    this.pad.onConnect = (name) => {
+      this.hud.setGamepad(true);
+      this.hud.toast(`${name} conectado. A solta bomba, X e B usam equipamento, Y entra no carro.`, 3500);
+    };
+    this.pad.onDisconnect = () => {
+      this.hud.setGamepad(false);
+      this.hud.toast("Controle desconectado");
+    };
 
     this.transport.onInit = (p) => {
       this.state.init(p);
@@ -178,13 +188,22 @@ export class WorldScene extends Phaser.Scene {
     if (J(k.E)) this.latch.use2 = true;
     if (J(k.F)) this.latch.act = true;
     if (J(k.M)) this.hud.toast(toggleMute() ? "Som desligado (M)" : "Som ligado (M)");
+    const pad = this.pad.poll();
+    if (pad.pressed.has("bomb")) this.latch.bomb = true;
+    if (pad.pressed.has("use1")) this.latch.use1 = true;
+    if (pad.pressed.has("use2")) this.latch.use2 = true;
+    if (pad.pressed.has("act")) this.latch.act = true;
     this.sendAcc += deltaMs;
     const step = 1000 / TICK_RATE;
     if (this.sendAcc > step * 4) this.sendAcc = step;
     while (this.sendAcc >= step) {
       this.sendAcc -= step;
-      const dx = (k.RIGHT.isDown || k.D.isDown ? 1 : 0) - (k.LEFT.isDown || k.A.isDown ? 1 : 0);
-      const dy = (k.DOWN.isDown || k.S.isDown ? 1 : 0) - (k.UP.isDown || k.W.isDown ? 1 : 0);
+      let dx = (k.RIGHT.isDown || k.D.isDown ? 1 : 0) - (k.LEFT.isDown || k.A.isDown ? 1 : 0);
+      let dy = (k.DOWN.isDown || k.S.isDown ? 1 : 0) - (k.UP.isDown || k.W.isDown ? 1 : 0);
+      if (dx === 0 && dy === 0) {
+        dx = pad.dx;
+        dy = pad.dy;
+      }
       const input = this.state.makeInput(dx, dy, { ...this.latch });
       if (this.latch.bomb) sfx.drop();
       this.latch = { bomb: false, use1: false, use2: false, act: false };
@@ -346,7 +365,10 @@ export class WorldScene extends Phaser.Scene {
         const near = Math.max(0, 1 - d / 18);
         if (near > 0) {
           sfx.boom(near);
-          if (d < 7) this.cameras.main.shake(140, 0.004 * near);
+          if (d < 7) {
+            this.cameras.main.shake(140, 0.004 * near);
+            this.pad.rumble(160, 0.6 * near);
+          }
         }
         break;
       }
@@ -354,6 +376,7 @@ export class WorldScene extends Phaser.Scene {
         const f = this.add.image(e.x * S, e.y * S, "flame").setDepth(56).setScale(3);
         this.tweens.add({ targets: f, alpha: 0, scale: 4.5, duration: 700, onComplete: () => f.destroy() });
         sfx.carBoom();
+        this.pad.rumble(400, 0.9);
         this.cameras.main.shake(260, 0.008);
         this.hud.toast("O carro explodiu! Volta daqui a pouco.");
         break;
@@ -373,6 +396,7 @@ export class WorldScene extends Phaser.Scene {
       case "down":
         if (e.id === this.state.me) {
           sfx.down();
+          this.pad.rumble(350, 1);
           this.hud.toast("Você foi derrubado e perdeu metade das moedas.", 2600);
         } else if (e.by === this.state.me) {
           const v = this.state.latest?.players.find((p) => p.id === e.id);
@@ -438,10 +462,12 @@ export class WorldScene extends Phaser.Scene {
     let hint = "";
     const car = s.car;
     if (me && me.alive) {
-      if (me.seat === 0) hint = "Você está dirigindo. F sai do carro. Espaço buzina.";
-      else if (me.seat === 1) hint = "Você é o passageiro. Espaço solta bomba pela janela. F sai.";
+      const pad = this.hud.usingGamepad;
+      const exit = pad ? "Y" : "F", fire = pad ? "A" : "Espaço";
+      if (me.seat === 0) hint = `Você está dirigindo. ${exit} sai do carro. ${fire} buzina.`;
+      else if (me.seat === 1) hint = `Você é o passageiro. ${fire} solta bomba pela janela. ${exit} sai.`;
       else if (car.alive && Math.hypot(car.x - me.x, car.y - me.y) <= CAR_ENTER_DIST && (!car.driver || !car.passenger))
-        hint = car.driver ? "F para entrar como passageiro" : "F para dirigir o carro";
+        hint = car.driver ? `${exit} para entrar como passageiro` : `${exit} para dirigir o carro`;
     }
     this.hud.setData({
       me: s.players.find((p) => p.id === this.state.me),
@@ -454,6 +480,9 @@ export class WorldScene extends Phaser.Scene {
     });
   }
 }
+
+const HELP_KEYS = "Setas ou WASD andam  ·  Espaço solta bomba  ·  Q e E usam equipamento  ·  F entra no carro  ·  M som";
+const HELP_PAD = "Analógico ou direcional anda  ·  A solta bomba  ·  X e B usam equipamento  ·  Y entra no carro";
 
 export class HudScene extends Phaser.Scene {
   private timer!: Phaser.GameObjects.Text;
@@ -469,6 +498,7 @@ export class HudScene extends Phaser.Scene {
   private panel!: Phaser.GameObjects.Rectangle;
   private coinIcon!: Phaser.GameObjects.Image;
   private toastTimer?: Phaser.Time.TimerEvent;
+  private gamepad = false;
   private last = "";
   private error = "";
 
@@ -486,7 +516,7 @@ export class HudScene extends Phaser.Scene {
     this.board = this.add.text(0, 14, "", { ...font, fontSize: "13px", strokeThickness: 3, align: "right", lineSpacing: 2 }).setOrigin(1, 0);
     this.hint = this.add.text(0, 0, "", { ...font, fontSize: "16px", fontStyle: "bold", color: "#fff27a" }).setOrigin(0.5, 1);
     this.help = this.add
-      .text(0, 0, "Setas ou WASD andam  ·  Espaço solta bomba  ·  Q e E usam equipamento  ·  F entra no carro  ·  M som", {
+      .text(0, 0, HELP_KEYS, {
         ...font, fontSize: "12px", strokeThickness: 3, color: "#d7dde8",
       })
       .setOrigin(0.5, 1);
@@ -521,6 +551,16 @@ export class HudScene extends Phaser.Scene {
       s.label.setPosition(x + 62, y + 17);
     });
     this.help.setVisible(w > 760);
+  }
+
+  get usingGamepad() {
+    return this.gamepad;
+  }
+
+  setGamepad(on: boolean) {
+    this.gamepad = on;
+    this.help?.setText(on ? HELP_PAD : HELP_KEYS);
+    this.slots.forEach((s, i) => s.key.setText(on ? (i === 0 ? "X" : "B") : i === 0 ? "Q" : "E"));
   }
 
   toast(msg: string, ms = 1800) {
