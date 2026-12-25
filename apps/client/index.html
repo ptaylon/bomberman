@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Estopim: protótipo</title>
-<meta name="claude:search" content="Protótipo jogável do Estopim, um jogo de aventura visto de cima onde você solta bombas, abre baús, junta moedas e dirige um carro num mundo aberto. Você cria seu personagem, escolhe cores, chapéu e rosto, e joga uma caça ao tesouro de cinco minutos contra bots. Lembra jogos de arena com bombas, mas num mapa grande com lago, ruínas e estradas.">
+<meta name="claude:search" content="Protótipo jogável do Estopim, um jogo de aventura visto de cima onde você solta bombas, abre baús, junta moedas e dirige um carro num mundo aberto. Tem menu inicial, seleção de personagem, troca de teclas e botões do controle e um lobby onde os jogadores marcam que estão prontos antes da partida.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
@@ -12,51 +12,113 @@
 </head>
 <body>
 <div id="game"></div>
-<main id="creator">
-  <section class="stage">
-    <h1>Estopim</h1>
-    <p class="tag">Bombas, baús e um carro num mundo aberto</p>
-    <canvas id="preview" width="260" height="300" aria-label="Prévia do personagem"></canvas>
-    <p class="mini">Protótipo 0.1 · arte provisória</p>
-  </section>
-  <section class="form">
-    <h2>Monte seu personagem</h2>
-    <label class="field">Nome
-      <input id="name" maxlength="14" autocomplete="off" placeholder="Seu nome no jogo">
-    </label>
-    <div class="field"><span>Cor do corpo</span><div class="swatches" id="body"></div></div>
-    <div class="field"><span>Cor da roupa</span><div class="swatches" id="outfit"></div></div>
-    <div class="field"><span>Chapéu ou acessório</span><div class="chips" id="hat"></div></div>
-    <div class="field"><span>Rosto</span><div class="chips" id="face"></div></div>
-    <div class="play">
-      <div class="row">
-        <button id="playLocal" class="primary">Jogar agora com bots</button>
-        <label class="bots">Bots
-          <select id="botCount"><option>3</option><option selected>5</option><option>7</option></select>
-        </label>
-      </div>
-      <div id="onlineBox" class="online">
-        <div class="row">
-          <button id="playOnline">Jogar online</button>
-          <input id="server" aria-label="Endereço do servidor" spellcheck="false">
-        </div>
-      </div>
-      <p id="padNote" class="note pad" hidden></p>
-      <p id="offlineNote" class="note" hidden>Esta versão roda inteira no seu navegador, com bots. O multiplayer online entre pessoas precisa do servidor publicado.</p>
+<main id="app">
+
+  <!-- Tela inicial -->
+  <section class="screen home" id="scr-home">
+    <div class="stage">
+      <h1>Estopim</h1>
+      <p class="tag">Bombas, baús e um carro num mundo aberto</p>
+      <canvas id="homePreview" width="260" height="300" aria-label="Seu personagem"></canvas>
+      <p class="who" id="homeName"></p>
     </div>
-    <details class="how">
-      <summary>Como jogar</summary>
-      <ul>
-        <li><b>Setas ou WASD:</b> andar. <b>Espaço:</b> soltar bomba.</li>
-        <li><b>Controle (Xbox, PlayStation e outros):</b> analógico ou direcional anda, A solta bomba, X e B usam equipamento, Y entra no carro.</li>
-        <li><b>F:</b> entrar e sair do carro amarelo. O passageiro solta bombas pela janela.</li>
-        <li><b>Q e E:</b> usar os equipamentos dos baús roxos: luva, gancho e detonador.</li>
-        <li>Abra baús com bombas e junte moedas. Em 5 minutos, quem tiver mais moedas vence.</li>
-        <li>Na ilha do lago tem um baú raro. Só o gancho chega lá, pelos postes de pedra.</li>
-      </ul>
-    </details>
+    <nav class="menu" aria-label="Menu inicial">
+      <button id="goOnline" class="primary big" data-default>Jogar online</button>
+      <button id="goLocal" class="big">Jogar com bots</button>
+      <button id="goCharacter" class="big secondary">Personagem</button>
+      <button id="goControls" class="big secondary">Controles</button>
+      <label class="field server" id="serverBox">Servidor
+        <input id="server" aria-label="Endereço do servidor" spellcheck="false" autocomplete="off">
+      </label>
+      <p id="padNote" class="note pad" hidden></p>
+      <p id="offlineNote" class="note" hidden>Esta versão roda inteira no seu navegador, com bots. O multiplayer online entre pessoas precisa do servidor.</p>
+      <details class="how">
+        <summary>Como jogar</summary>
+        <ul>
+          <li>Abra baús com bombas e junte moedas. Em 5 minutos, quem tiver mais moedas vence.</li>
+          <li>Entre no carro amarelo: o passageiro solta bombas pela janela.</li>
+          <li>Os baús roxos dão equipamentos: luva, gancho e detonador.</li>
+          <li>Na ilha do lago tem um baú raro. Só o gancho chega lá, pelos postes de pedra.</li>
+          <li>As teclas e os botões estão em <b>Controles</b>. Esc ou Start abre o menu durante a partida.</li>
+        </ul>
+      </details>
+      <p class="mini">Protótipo 0.3 · arte provisória · setas ou direcional navegam, Enter ou A escolhe, Esc ou B volta</p>
+    </nav>
+  </section>
+
+  <!-- Personagem -->
+  <section class="screen" id="scr-character" hidden>
+    <header class="bar"><button class="back" data-back>← Voltar</button><h2>Escolha seu personagem</h2></header>
+    <div class="char">
+      <div class="charStage">
+        <canvas id="charPreview" width="220" height="260" aria-label="Prévia do personagem"></canvas>
+        <label class="field">Seu nome no jogo
+          <input id="name" maxlength="14" autocomplete="off" placeholder="Jogador">
+        </label>
+        <button class="primary" data-back data-default>Pronto</button>
+      </div>
+      <div class="charPick">
+        <div class="presets" id="presets" aria-label="Personagens prontos"></div>
+        <details class="tune" open>
+          <summary>Ajustar detalhes</summary>
+          <div class="field"><span>Cor do corpo</span><div class="swatches" id="body"></div></div>
+          <div class="field"><span>Cor da roupa</span><div class="swatches" id="outfit"></div></div>
+          <div class="field"><span>Chapéu ou acessório</span><div class="chips" id="hat"></div></div>
+          <div class="field"><span>Rosto</span><div class="chips" id="face"></div></div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- Controles -->
+  <section class="screen" id="scr-controls" hidden>
+    <header class="bar"><button class="back" data-back>← Voltar</button><h2>Controles</h2></header>
+    <p class="note live" id="controlsNote">Escolha uma ação para trocar a tecla ou o botão. Fica salvo neste navegador.</p>
+    <p class="note warn" id="controlsWarn" hidden></p>
+    <div class="ctl">
+      <div class="ctlCol">
+        <h3>Teclado</h3>
+        <div class="crow head"><span>Ação</span><span>Tecla 1</span><span>Tecla 2</span></div>
+        <div id="keyRows"></div>
+        <p class="note">Fixas: Esc abre o menu da partida e M liga e desliga o som.</p>
+      </div>
+      <div class="ctlCol">
+        <h3>Controle</h3>
+        <div class="crow head"><span>Ação</span><span>Botão</span></div>
+        <div id="padRows"></div>
+        <p class="note" id="padStatus">Nenhum controle conectado. Conecte por cabo ou Bluetooth e aperte um botão.</p>
+        <p class="note">Fixos: analógico esquerdo e direcional andam, Start abre o menu da partida.</p>
+      </div>
+    </div>
+    <div class="row end"><button id="resetControls">Restaurar padrão</button><button class="primary" data-back data-default>Pronto</button></div>
+  </section>
+
+  <!-- Lobby -->
+  <section class="screen" id="scr-lobby" hidden>
+    <header class="bar"><button class="back" data-back id="lobbyBack">← Sair da sala</button><h2 id="lobbyTitle">Sala</h2></header>
+    <p class="status" id="lobbyStatus" role="status"></p>
+    <div class="slots" id="slots"></div>
+    <div class="lobbyActions">
+      <button id="readyBtn" class="primary big" data-default>Estou pronto</button>
+      <button id="lobbyChar" class="big secondary">Trocar personagem</button>
+      <label class="bots" id="botsBox">Bots
+        <select id="botCount"></select>
+      </label>
+      <button id="startNow" class="big">Começar agora</button>
+    </div>
+    <p class="note" id="lobbyHint"></p>
   </section>
 </main>
+
+<!-- Menu durante a partida -->
+<div id="pause" hidden>
+  <div class="pausePanel" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+    <h2 id="pauseTitle">Menu</h2>
+    <p class="note" id="pauseNote"></p>
+    <button id="resume" class="primary big">Continuar</button>
+    <button id="quit" class="big">Sair para o menu inicial</button>
+  </div>
+</div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

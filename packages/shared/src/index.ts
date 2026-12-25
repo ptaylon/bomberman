@@ -5,3 +5,4 @@ export * from "./movement.js";
 export * from "./types.js";
 export * from "./world.js";
 export * from "./bots.js";
+export * from "./lobby.js";

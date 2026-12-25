@@ -15,7 +15,7 @@
     "build:offline": "npm run build:offline -w @estopim/client",
     "start": "npm run start -w @estopim/server",
     "typecheck": "tsc -p packages/shared && tsc -p apps/server --noEmit && tsc -p apps/client --noEmit",
-    "test": "npm run test -w @estopim/shared"
+    "test": "npm run test -w @estopim/shared && npm run test -w @estopim/client"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

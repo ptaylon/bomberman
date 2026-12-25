@@ -88,6 +88,9 @@ export class World {
   time = 0;
   phase: "play" | "end" = "play";
   phaseTimer = 0;
+  /** true: nova rodada sozinha depois do placar. false: a partida termina e `finished` fica true. */
+  autoRestart = true;
+  finished = false;
   players = new Map<string, Player>();
   bombs: Bomb[] = [];
   flames = new Map<number, number>(); // índice do bloco -> tempo restante
@@ -254,7 +257,10 @@ export class World {
     if (this.phase === "end") {
       this.phaseTimer -= DT;
       for (const p of this.players.values()) this.consumeInput(p);
-      if (this.phaseTimer <= 0) this.resetRound();
+      if (this.phaseTimer <= 0) {
+        if (this.autoRestart) this.resetRound();
+        else this.finished = true;
+      }
       return;
     }
     this.time += DT;
