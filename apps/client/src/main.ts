@@ -2,6 +2,7 @@
 import { DEFAULT_LOOK, sanitizeLook, type Look } from "@estopim/shared";
 import { BODY_COLORS, FACE_NAMES, HAT_NAMES, OUTFIT_COLORS, previewCanvas } from "./art";
 import { startGame } from "./game";
+import { GamepadInput } from "./gamepad";
 import { LocalTransport, OnlineTransport, type Transport } from "./net";
 import { unlockAudio } from "./sound";
 
@@ -80,7 +81,26 @@ if (__OFFLINE__) {
   $("offlineNote").hidden = false;
 }
 
+let started = false;
+const menuPad = new GamepadInput();
+const padNote = $("padNote");
+menuPad.onConnect = (name) => {
+  padNote.textContent = `${name} conectado. Aperte A ou Start para jogar com bots.`;
+  padNote.hidden = false;
+};
+menuPad.onDisconnect = () => {
+  padNote.hidden = true;
+};
+const menuLoop = () => {
+  if (started) return;
+  const st = menuPad.poll();
+  if (st.pressed.has("bomb") || st.pressed.has("start")) $("playLocal").click();
+  else requestAnimationFrame(menuLoop);
+};
+requestAnimationFrame(menuLoop);
+
 function begin(transport: Transport) {
+  started = true;
   unlockAudio();
   $("creator").hidden = true;
   (document.activeElement as HTMLElement | null)?.blur();

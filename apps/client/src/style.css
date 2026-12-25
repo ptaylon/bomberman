@@ -36,3 +36,4 @@ button.primary:active{transform:translateY(2px);box-shadow:0 2px 0 #b4561a}
 .how ul{margin:8px 0 2px;padding-left:18px}
 @media(max-width:820px){#creator{grid-template-columns:minmax(0,1fr)}.stage{padding-bottom:0}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.note.pad{color:var(--gold);font-weight:800}

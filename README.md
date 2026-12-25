@@ -31,6 +31,19 @@ feito para responder uma pergunta: **bombas num mundo aberto com veículos são 
 | F | Entrar e sair do carro |
 | M | Ligar e desligar o som |
 
+**Controle (Xbox, PlayStation e outros no layout padrão), pela Gamepad API do navegador:**
+
+| Botão | Ação |
+| --- | --- |
+| Analógico esquerdo ou direcional | Andar |
+| A (Cruz no PlayStation) | Soltar bomba |
+| X ou LB / B ou RB | Usar o equipamento do espaço 1 / 2 |
+| Y (Triângulo) | Entrar e sair do carro |
+| A ou Start na tela inicial | Começar a partida com bots |
+
+O controle vibra com explosões perto e quando você é derrubado, se o navegador permitir.
+Teclado e controle funcionam ao mesmo tempo. Conecte o controle por cabo ou Bluetooth e aperte qualquer botão para o navegador reconhecer.
+
 ## Stack
 
 - **TypeScript** de ponta a ponta, num monorepo com npm workspaces.
@@ -99,5 +112,5 @@ Depois é só abrir o endereço da máquina no navegador e clicar em **Jogar onl
 - O estado vai por mensagens JSON (cerca de 3 KB por passo com 8 jogadores). Passar para a sincronia por diferenças do
   Colyseus (Schema) vem quando o mapa crescer.
 - O plano citava Colyseus 0.17. Usei a 0.18, que é a atual, com a versão fixada no `package.json`.
-- Controles na tela do celular ainda não existem.
+- Controles na tela do celular ainda não existem (controle físico já funciona).
 - Próximas conversas: quais equipamentos entram, se ficam ao ser derrubado, combinação de itens e progressão entre partidas.
