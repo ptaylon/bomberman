@@ -11,8 +11,8 @@ export interface Preset {
 }
 
 export const PRESETS: Preset[] = [
-  { nick: "Faísca", about: "boné e sorriso", look: { body: "#f2c094", outfit: "#f0a020", hat: 1, face: 0 } },
-  { nick: "Brasa", about: "gorro e cara séria", look: { body: "#a86c45", outfit: "#e2483d", hat: 2, face: 1 } },
+  { nick: "Fagulha", about: "boné e sorriso", look: { body: "#f2c094", outfit: "#f0a020", hat: 1, face: 0 } },
+  { nick: "Tição", about: "gorro e cara séria", look: { body: "#a86c45", outfit: "#e2483d", hat: 2, face: 1 } },
   { nick: "Broto", about: "folhinha na cabeça", look: { body: "#c7f08a", outfit: "#24a35a", hat: 3, face: 0 } },
   { nick: "Doutor Pavio", about: "cartola e sono", look: { body: "#ffd9b8", outfit: "#34495e", hat: 4, face: 2 } },
   { nick: "Onda", about: "fones de ouvido", look: { body: "#a3e3ff", outfit: "#1fb5b0", hat: 5, face: 0 } },

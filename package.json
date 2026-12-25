@@ -11,6 +11,7 @@
     "dev": "npm run dev -w @estopim/server & npm run dev -w @estopim/client",
     "dev:server": "npm run dev -w @estopim/server",
     "dev:client": "npm run dev -w @estopim/client",
+    "dev:client:lan": "npm run dev -w @estopim/client -- --host",
     "build": "npm run build -w @estopim/client && npm run build -w @estopim/server",
     "build:offline": "npm run build:offline -w @estopim/client",
     "start": "npm run start -w @estopim/server",
