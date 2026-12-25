@@ -1,28 +1,23 @@
 // Suporte a controle (Xbox, PlayStation e outros no layout padrão) pela Gamepad API do navegador.
-// Mapeamento:
-//   analógico esquerdo ou direcional: andar
-//   A (Cruz): bomba
-//   X (Quadrado) ou LB: equipamento 1      B (Círculo) ou RB: equipamento 2
-//   Y (Triângulo): entrar e sair do carro   Start: começar a partida na tela inicial
+// Os botões de cada ação vêm da configuração de controles (bindings.ts). Fixos:
+//   analógico esquerdo ou direcional: andar      Start: pausa
+// Nos menus: direcional ou analógico navega, A confirma, B volta.
+import { PAD_ACTIONS, getBindings, type PadAction } from "./bindings";
 
-export type PadAction = "bomb" | "use1" | "use2" | "act" | "start";
-
-const BUTTONS: Record<PadAction, number[]> = {
-  bomb: [0],
-  use1: [2, 4],
-  use2: [1, 5],
-  act: [3],
-  start: [9],
-};
+export type { PadAction } from "./bindings";
+export type GameAction = PadAction | "start";
 
 const DEADZONE = 0.4;
+const START = 9;
 
 export interface PadState {
   connected: boolean;
   name: string;
+  playstation: boolean;
   dx: number;
   dy: number;
-  pressed: Set<PadAction>; // apertados neste quadro (borda de subida)
+  pressed: Set<GameAction>; // apertados neste quadro (borda de subida)
+  buttons: number[]; // índices apertados neste quadro (borda de subida), para a tela de controles
 }
 
 export class GamepadInput {
@@ -42,12 +37,16 @@ export class GamepadInput {
 
   poll(): PadState {
     const pads = this.list();
-    const state: PadState = { connected: pads.length > 0, name: pads[0]?.id ?? "", dx: 0, dy: 0, pressed: new Set() };
+    const id = pads[0]?.id ?? "";
+    const state: PadState = {
+      connected: pads.length > 0, name: id, playstation: isPlayStation(id), dx: 0, dy: 0, pressed: new Set(), buttons: [],
+    };
     if (state.connected !== this.wasConnected) {
       this.wasConnected = state.connected;
       if (state.connected) this.onConnect(simplifyName(state.name));
       else this.onDisconnect();
     }
+    const map = getBindings().pad;
     for (const g of pads) {
       const down = (i: number) => !!g.buttons[i] && (g.buttons[i].pressed || g.buttons[i].value > 0.5);
       const ax = g.axes[0] ?? 0, ay = g.axes[1] ?? 0;
@@ -65,9 +64,10 @@ export class GamepadInput {
       const now = g.buttons.map((_, i) => down(i));
       // na primeira leitura, botões já apertados (ex.: o A que começou a partida) não contam
       const prev = this.prev.get(g.index) ?? now;
-      for (const [action, idxs] of Object.entries(BUTTONS) as Array<[PadAction, number[]]>) {
-        if (idxs.some((i) => now[i] && !prev[i])) state.pressed.add(action);
-      }
+      const edge = (i: number) => now[i] && !prev[i];
+      now.forEach((_, i) => edge(i) && state.buttons.push(i));
+      for (const action of PAD_ACTIONS) if (map[action].some(edge)) state.pressed.add(action);
+      if (edge(START)) state.pressed.add("start");
       this.prev.set(g.index, now);
     }
     return state;
@@ -81,10 +81,46 @@ export class GamepadInput {
   }
 }
 
+/** Navegação de menu com o controle: direção com repetição, A confirma, B volta, Start. */
+export interface MenuPad {
+  dx: number;
+  dy: number;
+  confirm: boolean;
+  back: boolean;
+  start: boolean;
+  state: PadState;
+}
+
+export class MenuNavigator {
+  readonly pad = new GamepadInput();
+  private held = "";
+  private nextAt = 0;
+
+  poll(now = performance.now()): MenuPad {
+    const st = this.pad.poll();
+    const dir = `${st.dx},${st.dy}`;
+    let dx = 0, dy = 0;
+    if (dir === "0,0") this.held = "";
+    else if (dir !== this.held || now >= this.nextAt) {
+      // primeira vez anda na hora; segurando, repete depois de uma pausa
+      this.nextAt = now + (dir !== this.held ? 380 : 140);
+      this.held = dir;
+      dx = st.dx;
+      dy = st.dy;
+    }
+    return { dx, dy, confirm: st.buttons.includes(0), back: st.buttons.includes(1), start: st.pressed.has("start"), state: st };
+  }
+}
+
+export function isPlayStation(id: string): boolean {
+  const l = id.toLowerCase();
+  return l.includes("dualsense") || l.includes("dualshock") || l.includes("054c") || l.includes("playstation");
+}
+
 function simplifyName(id: string): string {
   const l = id.toLowerCase();
   if (l.includes("xbox") || l.includes("xinput") || l.includes("045e")) return "Controle de Xbox";
-  if (l.includes("dualsense") || l.includes("dualshock") || l.includes("054c") || l.includes("playstation")) return "Controle de PlayStation";
+  if (isPlayStation(id)) return "Controle de PlayStation";
   if (l.includes("pro controller") || l.includes("057e")) return "Controle Pro";
   return "Controle";
 }

@@ -7,6 +7,7 @@ import {
 import { bombCanvas, carCanvas, characterCanvas, chestCanvas, drawTileset, flameCanvas, lookKey, pickupCanvas, tileIndex } from "./art";
 import type { Transport } from "./net";
 import { GamepadInput } from "./gamepad";
+import { getBindings, keyActionLabel, padActionLabel, type KeyAction } from "./bindings";
 import { sfx, toggleMute } from "./sound";
 import { ClientState, type ViewPlayer } from "./state";
 
@@ -20,6 +21,51 @@ interface PlayerView {
   shadow: Phaser.GameObjects.Ellipse;
   label: Phaser.GameObjects.Text;
   key: string;
+}
+
+/** Teclado lido direto do navegador (pelo KeyboardEvent.code), para respeitar a configuração de controles. */
+class KeyTracker {
+  readonly down = new Set<string>();
+  readonly pressed = new Set<string>();
+  private onDown = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+    if (document.body.dataset.overlay) return; // menu de pausa aberto: o teclado é do menu
+    const bound = Object.values(getBindings().keys).some((pair) => pair.includes(e.code));
+    if (bound || e.code === "Escape") e.preventDefault();
+    if (!e.repeat) this.pressed.add(e.code);
+    this.down.add(e.code);
+  };
+  private onUp = (e: KeyboardEvent) => {
+    this.down.delete(e.code);
+  };
+  private onBlur = () => this.down.clear();
+
+  constructor() {
+    window.addEventListener("keydown", this.onDown);
+    window.addEventListener("keyup", this.onUp);
+    window.addEventListener("blur", this.onBlur);
+  }
+
+  isDown(a: KeyAction) {
+    return getBindings().keys[a].some((c) => !!c && this.down.has(c));
+  }
+  justPressed(a: KeyAction) {
+    return getBindings().keys[a].some((c) => !!c && this.pressed.has(c));
+  }
+  endFrame() {
+    this.pressed.clear();
+  }
+  destroy() {
+    window.removeEventListener("keydown", this.onDown);
+    window.removeEventListener("keyup", this.onUp);
+    window.removeEventListener("blur", this.onBlur);
+  }
+}
+
+export interface GameHooks {
+  /** Esc ou Start: abre o menu de pausa (fica com quem chamou o jogo). */
+  onPause: () => void;
 }
 
 export interface HudData {
@@ -48,7 +94,9 @@ export class WorldScene extends Phaser.Scene {
   private camTarget!: Phaser.GameObjects.Zone;
   private pickupsVersion = -1;
   private chestsVersion = -1;
-  private keys!: Record<string, Phaser.Input.Keyboard.Key>;
+  private keys = new KeyTracker();
+  private hooks!: GameHooks;
+  paused = false;
   private latch = { bomb: false, use1: false, use2: false, act: false };
   private sendAcc = 0;
   private hookAnchors = new Map<string, { x: number; y: number }>();
@@ -59,8 +107,9 @@ export class WorldScene extends Phaser.Scene {
     super("world");
   }
 
-  init(data: { transport: Transport }) {
+  init(data: { transport: Transport; hooks: GameHooks }) {
     this.transport = data.transport;
+    this.hooks = data.hooks;
   }
 
   create() {
@@ -84,16 +133,13 @@ export class WorldScene extends Phaser.Scene {
     this.car = this.add.image(0, 0, "car").setDepth(10).setVisible(false);
     this.miniDots = this.add.graphics().setDepth(100);
 
-    const kb = this.input.keyboard!;
-    this.keys = kb.addKeys("UP,DOWN,LEFT,RIGHT,W,A,S,D,SPACE,Q,E,F,M") as Record<string, Phaser.Input.Keyboard.Key>;
-    kb.addCapture("UP,DOWN,LEFT,RIGHT,SPACE");
-
     this.scene.launch("hud");
     this.scene.bringToTop("hud");
     this.hud = this.scene.get("hud") as HudScene;
     this.pad.onConnect = (name) => {
-      this.hud.setGamepad(true);
-      this.hud.toast(`${name} conectado. A solta bomba, X e B usam equipamento, Y entra no carro.`, 3500);
+      const ps = this.pad.poll().playstation;
+      this.hud.setGamepad(true, ps);
+      this.hud.toast(`${name} conectado. ${padHelp(ps, false)}`, 3500);
     };
     this.pad.onDisconnect = () => {
       this.hud.setGamepad(false);
@@ -113,6 +159,7 @@ export class WorldScene extends Phaser.Scene {
 
     this.scale.on("resize", () => this.layoutCameras());
     this.events.on("shutdown", () => this.transport.close());
+    this.events.on("destroy", () => this.keys.destroy());
   }
 
   private buildMap() {
@@ -182,25 +229,29 @@ export class WorldScene extends Phaser.Scene {
 
   private handleInput(deltaMs: number) {
     const k = this.keys;
-    const J = Phaser.Input.Keyboard.JustDown;
-    if (J(k.SPACE)) this.latch.bomb = true;
-    if (J(k.Q)) this.latch.use1 = true;
-    if (J(k.E)) this.latch.use2 = true;
-    if (J(k.F)) this.latch.act = true;
-    if (J(k.M)) this.hud.toast(toggleMute() ? "Som desligado (M)" : "Som ligado (M)");
     const pad = this.pad.poll();
-    if (pad.pressed.has("bomb")) this.latch.bomb = true;
-    if (pad.pressed.has("use1")) this.latch.use1 = true;
-    if (pad.pressed.has("use2")) this.latch.use2 = true;
-    if (pad.pressed.has("act")) this.latch.act = true;
+    if (!this.paused) {
+      if (k.pressed.has("Escape") || pad.pressed.has("start")) this.hooks.onPause();
+      if (k.justPressed("bomb")) this.latch.bomb = true;
+      if (k.justPressed("use1")) this.latch.use1 = true;
+      if (k.justPressed("use2")) this.latch.use2 = true;
+      if (k.justPressed("act")) this.latch.act = true;
+      if (k.pressed.has("KeyM")) this.hud.toast(toggleMute() ? "Som desligado (M)" : "Som ligado (M)");
+      if (pad.pressed.has("bomb")) this.latch.bomb = true;
+      if (pad.pressed.has("use1")) this.latch.use1 = true;
+      if (pad.pressed.has("use2")) this.latch.use2 = true;
+      if (pad.pressed.has("act")) this.latch.act = true;
+    }
+    k.endFrame();
     this.sendAcc += deltaMs;
     const step = 1000 / TICK_RATE;
     if (this.sendAcc > step * 4) this.sendAcc = step;
     while (this.sendAcc >= step) {
       this.sendAcc -= step;
-      let dx = (k.RIGHT.isDown || k.D.isDown ? 1 : 0) - (k.LEFT.isDown || k.A.isDown ? 1 : 0);
-      let dy = (k.DOWN.isDown || k.S.isDown ? 1 : 0) - (k.UP.isDown || k.W.isDown ? 1 : 0);
-      if (dx === 0 && dy === 0) {
+      let dx = (k.isDown("right") ? 1 : 0) - (k.isDown("left") ? 1 : 0);
+      let dy = (k.isDown("down") ? 1 : 0) - (k.isDown("up") ? 1 : 0);
+      if (this.paused) dx = dy = 0;
+      else if (dx === 0 && dy === 0) {
         dx = pad.dx;
         dy = pad.dy;
       }
@@ -463,7 +514,9 @@ export class WorldScene extends Phaser.Scene {
     const car = s.car;
     if (me && me.alive) {
       const pad = this.hud.usingGamepad;
-      const exit = pad ? "Y" : "F", fire = pad ? "A" : "Espaço";
+      const b = getBindings(), ps = this.hud.playstation;
+      const exit = pad ? padActionLabel(b, "act", ps) : keyActionLabel(b, "act");
+      const fire = pad ? padActionLabel(b, "bomb", ps) : keyActionLabel(b, "bomb");
       if (me.seat === 0) hint = `Você está dirigindo. ${exit} sai do carro. ${fire} buzina.`;
       else if (me.seat === 1) hint = `Você é o passageiro. ${fire} solta bomba pela janela. ${exit} sai.`;
       else if (car.alive && Math.hypot(car.x - me.x, car.y - me.y) <= CAR_ENTER_DIST && (!car.driver || !car.passenger))
@@ -481,8 +534,15 @@ export class WorldScene extends Phaser.Scene {
   }
 }
 
-const HELP_KEYS = "Setas ou WASD andam  ·  Espaço solta bomba  ·  Q e E usam equipamento  ·  F entra no carro  ·  M som";
-const HELP_PAD = "Analógico ou direcional anda  ·  A solta bomba  ·  X e B usam equipamento  ·  Y entra no carro";
+function keysHelp(): string {
+  const b = getBindings(), L = (a: KeyAction) => keyActionLabel(b, a);
+  return `${L("up")} ${L("left")} ${L("down")} ${L("right")} andam  ·  ${L("bomb")} solta bomba  ·  ${L("use1")} e ${L("use2")} usam equipamento  ·  ${L("act")} entra no carro  ·  M som  ·  Esc menu`;
+}
+function padHelp(ps: boolean, full = true): string {
+  const b = getBindings();
+  const base = `${padActionLabel(b, "bomb", ps)} solta bomba, ${padActionLabel(b, "use1", ps)} e ${padActionLabel(b, "use2", ps)} usam equipamento, ${padActionLabel(b, "act", ps)} entra no carro`;
+  return full ? `Analógico ou direcional anda  ·  ${base.replaceAll(", ", "  ·  ")}  ·  Start menu` : `${base}.`;
+}
 
 export class HudScene extends Phaser.Scene {
   private timer!: Phaser.GameObjects.Text;
@@ -499,6 +559,7 @@ export class HudScene extends Phaser.Scene {
   private coinIcon!: Phaser.GameObjects.Image;
   private toastTimer?: Phaser.Time.TimerEvent;
   private gamepad = false;
+  private ps = false;
   private last = "";
   private error = "";
 
@@ -516,7 +577,7 @@ export class HudScene extends Phaser.Scene {
     this.board = this.add.text(0, 14, "", { ...font, fontSize: "13px", strokeThickness: 3, align: "right", lineSpacing: 2 }).setOrigin(1, 0);
     this.hint = this.add.text(0, 0, "", { ...font, fontSize: "16px", fontStyle: "bold", color: "#fff27a" }).setOrigin(0.5, 1);
     this.help = this.add
-      .text(0, 0, HELP_KEYS, {
+      .text(0, 0, keysHelp(), {
         ...font, fontSize: "12px", strokeThickness: 3, color: "#d7dde8",
       })
       .setOrigin(0.5, 1);
@@ -527,7 +588,7 @@ export class HudScene extends Phaser.Scene {
       const bg = this.add.rectangle(0, 0, 150, 52, 0x10131a, 0.6).setOrigin(0, 0).setStrokeStyle(2, 0x6b5aa8, 0.8);
       const icon = this.add.image(0, 0, "icon-glove").setVisible(false);
       const label = this.add.text(0, 0, "vazio", { ...font, fontSize: "13px", strokeThickness: 3, color: "#c9cfdb" });
-      const key = this.add.text(0, 0, i === 0 ? "Q" : "E", { ...font, fontSize: "15px", fontStyle: "bold", color: "#d8b4ff" });
+      const key = this.add.text(0, 0, keyActionLabel(getBindings(), i === 0 ? "use1" : "use2"), { ...font, fontSize: "15px", fontStyle: "bold", color: "#d8b4ff" });
       this.slots.push({ bg, icon, label, key });
     }
     this.scale.on("resize", () => this.layout());
@@ -557,10 +618,20 @@ export class HudScene extends Phaser.Scene {
     return this.gamepad;
   }
 
-  setGamepad(on: boolean) {
+  get playstation() {
+    return this.ps;
+  }
+
+  /** Atualiza os textos de ajuda com os botões configurados (teclado ou controle). */
+  setGamepad(on: boolean, playstation = this.ps) {
     this.gamepad = on;
-    this.help?.setText(on ? HELP_PAD : HELP_KEYS);
-    this.slots.forEach((s, i) => s.key.setText(on ? (i === 0 ? "X" : "B") : i === 0 ? "Q" : "E"));
+    this.ps = playstation;
+    this.help?.setText(on ? padHelp(playstation) : keysHelp());
+    const b = getBindings();
+    this.slots.forEach((s, i) => {
+      const a = i === 0 ? "use1" : "use2";
+      s.key.setText(on ? padActionLabel(b, a, playstation) : keyActionLabel(b, a));
+    });
   }
 
   toast(msg: string, ms = 1800) {
@@ -609,7 +680,7 @@ export class HudScene extends Phaser.Scene {
       this.shade.setVisible(true);
       this.center
         .setVisible(true)
-        .setText(`${GAME_TITLE}: caça ao tesouro\n${ranked[0]?.look.name ?? ""} venceu!\n\n${lines.join("\n")}\n\nNova rodada em ${Math.ceil(d.timeLeft)} s`);
+        .setText(`${GAME_TITLE}: caça ao tesouro\n${ranked[0]?.look.name ?? ""} venceu!\n\n${lines.join("\n")}\n\nVoltando ao lobby em ${Math.ceil(d.timeLeft)} s`);
     } else if (me && !me.alive) {
       this.shade.setVisible(false);
       this.center.setVisible(true).setText(`Você foi derrubado\nVolta em ${me.respawnIn} s`);
@@ -620,7 +691,7 @@ export class HudScene extends Phaser.Scene {
   }
 }
 
-export function startGame(parent: HTMLElement, transport: Transport): Phaser.Game {
+export function startGame(parent: HTMLElement, transport: Transport, hooks: GameHooks): Phaser.Game {
   return new Phaser.Game({
     type: Phaser.AUTO,
     parent,
@@ -632,7 +703,7 @@ export function startGame(parent: HTMLElement, transport: Transport): Phaser.Gam
       postBoot: (game) => {
         (window as unknown as { __game: Phaser.Game }).__game = game;
         game.scene.add("hud", HudScene, false);
-        game.scene.add("world", WorldScene, true, { transport });
+        game.scene.add("world", WorldScene, true, { transport, hooks });
       },
     },
   });

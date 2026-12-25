@@ -17,11 +17,18 @@ feito para responder uma pergunta: **bombas num mundo aberto com veículos são 
   - **Gancho:** puxa você até a parede, pedra ou caixa à frente, por cima da água. É o jeito de chegar à ilha do lago.
   - **Detonador:** suas bombas só explodem quando você mandar.
 - Um carro para 2 pessoas: quem dirige anda rápido, o passageiro solta bombas pela janela, e o carro explode se tomar uma bomba.
-- Modo caça ao tesouro de 5 minutos, com placar no fim e nova rodada automática.
+- Modo caça ao tesouro de 5 minutos, com placar no fim e volta ao lobby.
 - Quem é derrubado volta num ponto de retorno e deixa metade das moedas e um power-up no chão.
-- Criação de personagem: nome, cor do corpo, cor da roupa, chapéu ou acessório (6 opções) e rosto (3 opções), salvo no navegador.
+- Menu inicial: Jogar online, Jogar com bots, Personagem e Controles. Funciona com mouse ou toque, teclado (setas, Enter, Esc) e controle (direcional, A escolhe, B volta).
+- Seleção de personagem: 8 personagens prontos e ajuste de nome, cor do corpo, cor da roupa, chapéu ou acessório e rosto, salvo no navegador.
+- Tela de controles: troca a tecla (até duas por ação) e o botão do controle de cada ação, salvo no navegador.
+- Lobby: quem está na sala, o personagem de cada um e quem está pronto. Com todos prontos, a partida começa em 3 segundos;
+  o anfitrião (quem entrou primeiro) escolhe os bots e pode começar sem esperar. Quem entra no meio vai direto para a partida.
+- Durante a partida, Esc ou Start abre um menu para continuar ou sair (jogando só com bots, o tempo para).
 
 ## Controles
+
+Estes são os padrões. Tudo menos Esc, M, Start e o direcional pode ser trocado na tela **Controles**.
 
 | Tecla | Ação |
 | --- | --- |
@@ -30,6 +37,7 @@ feito para responder uma pergunta: **bombas num mundo aberto com veículos são 
 | Q / E | Usar o equipamento do espaço 1 / 2 |
 | F | Entrar e sair do carro |
 | M | Ligar e desligar o som |
+| Esc | Menu da partida |
 
 **Controle (Xbox, PlayStation e outros no layout padrão), pela Gamepad API do navegador:**
 
@@ -39,7 +47,8 @@ feito para responder uma pergunta: **bombas num mundo aberto com veículos são 
 | A (Cruz no PlayStation) | Soltar bomba |
 | X ou LB / B ou RB | Usar o equipamento do espaço 1 / 2 |
 | Y (Triângulo) | Entrar e sair do carro |
-| A ou Start na tela inicial | Começar a partida com bots |
+| Start | Menu da partida |
+| Nos menus: direcional, A e B | Navegar, escolher e voltar |
 
 O controle vibra com explosões perto e quando você é derrubado, se o navegador permitir.
 Teclado e controle funcionam ao mesmo tempo. Conecte o controle por cabo ou Bluetooth e aperte qualquer botão para o navegador reconhecer.
@@ -67,13 +76,24 @@ npm run dev
 ```
 
 Isso sobe o servidor em `http://localhost:2567` e o jogo em `http://localhost:5173`.
-Abra o jogo em duas abas e clique em **Jogar online** nas duas para se verem.
-O botão **Jogar agora com bots** roda tudo dentro do navegador, sem servidor.
+Abra o jogo em duas abas e clique em **Jogar online** nas duas: as duas entram no mesmo lobby.
+Marque **Estou pronto** nas duas (ou clique em **Começar agora** na aba do anfitrião).
+O botão **Jogar com bots** roda tudo dentro do navegador, sem servidor.
+
+Para jogar com amigos na mesma rede, rode o servidor e o cliente em terminais separados, com o cliente aberto para a rede:
+
+```bash
+npm run dev:server
+npm run dev:client:lan
+```
+
+O terminal do cliente mostra um endereço `Network` (algo como `http://192.168.0.10:5173`). Abra o jogo por esse endereço e mande
+para os amigos; o campo **Servidor** da tela inicial já aponta para o mesmo computador.
 
 Outros comandos:
 
 ```bash
-npm test               # roda uma rodada inteira de 5 minutos só com bots e confere o resultado
+npm test               # rodada de 5 minutos só com bots, regras do lobby e da troca de controles
 npm run typecheck      # confere os tipos dos três pacotes
 npm run build          # gera o jogo em apps/client/dist (o servidor passa a servir ele)
 npm start              # sobe só o servidor, servindo o jogo gerado
