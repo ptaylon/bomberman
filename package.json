@@ -1,0 +1,27 @@
+{
+  "name": "estopim",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Estopim: protótipo de jogo de aventura online com bombas (Phaser 4 + Colyseus)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @estopim/server & npm run dev -w @estopim/client",
+    "dev:server": "npm run dev -w @estopim/server",
+    "dev:client": "npm run dev -w @estopim/client",
+    "build": "npm run build -w @estopim/client && npm run build -w @estopim/server",
+    "build:offline": "npm run build:offline -w @estopim/client",
+    "start": "npm run start -w @estopim/server",
+    "typecheck": "tsc -p packages/shared && tsc -p apps/server --noEmit && tsc -p apps/client --noEmit",
+    "test": "npm run test -w @estopim/shared"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

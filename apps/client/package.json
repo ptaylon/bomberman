@@ -1,0 +1,17 @@
+{
+  "name": "@estopim/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:offline": "vite build --mode offline --outDir dist-offline",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@colyseus/sdk": "^0.18.10",
+    "@estopim/shared": "0.1.0",
+    "phaser": "^4.3.0"
+  }
+}

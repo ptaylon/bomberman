@@ -1,0 +1,599 @@
+// Cenas do Phaser: o mundo (mapa, personagens, bombas, carro) e o painel por cima.
+import Phaser from "phaser";
+import {
+  CAR_ENTER_DIST, EQUIP_HELP, EQUIP_KINDS, GAME_TITLE, MAP_H, MAP_W, PICKUP_LABEL, POWER_KINDS, TICK_RATE, TILE_PX,
+  type EquipKind, type GameEvent, type Look, type PickupKind, type PlayerSnap,
+} from "@estopim/shared";
+import { bombCanvas, carCanvas, characterCanvas, chestCanvas, drawTileset, flameCanvas, lookKey, pickupCanvas, tileIndex } from "./art";
+import type { Transport } from "./net";
+import { sfx, toggleMute } from "./sound";
+import { ClientState, type ViewPlayer } from "./state";
+
+const S = TILE_PX;
+const MINI_W = 200;
+const MINI_H = Math.round((MINI_W * MAP_H) / MAP_W);
+
+interface PlayerView {
+  root: Phaser.GameObjects.Container;
+  body: Phaser.GameObjects.Image;
+  shadow: Phaser.GameObjects.Ellipse;
+  label: Phaser.GameObjects.Text;
+  key: string;
+}
+
+export interface HudData {
+  me: PlayerSnap | undefined;
+  players: PlayerSnap[];
+  timeLeft: number;
+  phase: "play" | "end";
+  hint: string;
+  ping: number;
+  online: boolean;
+}
+
+export class WorldScene extends Phaser.Scene {
+  private transport!: Transport;
+  private state = new ClientState();
+  private ready = false;
+  private layer!: Phaser.Tilemaps.TilemapLayer;
+  private views = new Map<string, PlayerView>();
+  private bombViews = new Map<number, Phaser.GameObjects.Image>();
+  private pickupViews = new Map<number, Phaser.GameObjects.Image>();
+  private chestViews = new Map<number, Phaser.GameObjects.Image>();
+  private car!: Phaser.GameObjects.Image;
+  private rope!: Phaser.GameObjects.Graphics;
+  private mini!: Phaser.Cameras.Scene2D.Camera;
+  private miniDots!: Phaser.GameObjects.Graphics;
+  private camTarget!: Phaser.GameObjects.Zone;
+  private pickupsVersion = -1;
+  private chestsVersion = -1;
+  private keys!: Record<string, Phaser.Input.Keyboard.Key>;
+  private latch = { bomb: false, use1: false, use2: false, act: false };
+  private sendAcc = 0;
+  private hookAnchors = new Map<string, { x: number; y: number }>();
+  private hud!: HudScene;
+
+  constructor() {
+    super("world");
+  }
+
+  init(data: { transport: Transport }) {
+    this.transport = data.transport;
+  }
+
+  create() {
+    const tex = this.textures;
+    tex.addCanvas("tiles", drawTileset());
+    tex.addCanvas("bomb", bombCanvas(false));
+    tex.addCanvas("bomb-remote", bombCanvas(true));
+    tex.addCanvas("flame", flameCanvas());
+    tex.addCanvas("chest", chestCanvas(false));
+    tex.addCanvas("chest-rare", chestCanvas(true));
+    tex.addCanvas("car", carCanvas());
+    for (const k of [...POWER_KINDS, ...EQUIP_KINDS, "coin"] as PickupKind[]) {
+      tex.addCanvas(`pk-${k}`, pickupCanvas(k));
+      tex.addCanvas(`icon-${k}`, pickupCanvas(k, 44));
+    }
+
+    this.cameras.main.setBackgroundColor("#2f6b3a");
+    this.cameras.main.setBounds(0, 0, MAP_W * S, MAP_H * S);
+    this.camTarget = this.add.zone(0, 0, 1, 1);
+    this.rope = this.add.graphics().setDepth(60);
+    this.car = this.add.image(0, 0, "car").setDepth(10).setVisible(false);
+    this.miniDots = this.add.graphics().setDepth(100);
+
+    const kb = this.input.keyboard!;
+    this.keys = kb.addKeys("UP,DOWN,LEFT,RIGHT,W,A,S,D,SPACE,Q,E,F,M") as Record<string, Phaser.Input.Keyboard.Key>;
+    kb.addCapture("UP,DOWN,LEFT,RIGHT,SPACE");
+
+    this.scene.launch("hud");
+    this.scene.bringToTop("hud");
+    this.hud = this.scene.get("hud") as HudScene;
+
+    this.transport.onInit = (p) => {
+      this.state.init(p);
+      this.buildMap();
+      this.ready = true;
+    };
+    this.transport.onSnap = (s) => {
+      if (this.ready) this.state.applySnap(s);
+    };
+    this.transport.onError = (msg) => this.hud.showError(msg);
+    (this.transport as unknown as { start(): void }).start();
+
+    this.scale.on("resize", () => this.layoutCameras());
+    this.events.on("shutdown", () => this.transport.close());
+  }
+
+  private buildMap() {
+    const data: number[][] = [];
+    for (let y = 0; y < MAP_H; y++) {
+      const row: number[] = [];
+      for (let x = 0; x < MAP_W; x++) row.push(tileIndex(this.state.tiles[y * MAP_W + x], x, y));
+      data.push(row);
+    }
+    const map = this.make.tilemap({ data, tileWidth: S, tileHeight: S });
+    const ts = map.addTilesetImage("tiles", "tiles", S, S, 0, 0)!;
+    this.layer = map.createLayer(0, ts, 0, 0) as Phaser.Tilemaps.TilemapLayer;
+    this.layer.setDepth(0);
+
+    this.cameras.main.startFollow(this.camTarget, true, 0.18, 0.18);
+    this.mini = this.cameras.add(0, 0, MINI_W, MINI_H).setName("mini");
+    this.mini.setZoom(MINI_W / (MAP_W * S));
+    this.mini.centerOn((MAP_W * S) / 2, (MAP_H * S) / 2);
+    this.mini.setBackgroundColor("rgba(10,20,30,0.6)");
+    this.cameras.main.ignore(this.miniDots);
+    this.layoutCameras();
+  }
+
+  private layoutCameras() {
+    const w = this.scale.width, h = this.scale.height;
+    const zoom = Math.max(0.55, Math.min(1.25, Math.min(w / (S * 22), h / (S * 14))));
+    this.cameras.main.setZoom(zoom);
+    if (this.mini) {
+      const small = w < 700;
+      this.mini.setVisible(!small);
+      this.mini.setPosition(w - MINI_W - 12, h - MINI_H - 12);
+    }
+  }
+
+  private ensureCharTexture(look: Look): string {
+    const key = lookKey(look);
+    if (!this.textures.exists(key)) this.textures.addCanvas(key, characterCanvas(look));
+    return key;
+  }
+
+  update(_t: number, deltaMs: number) {
+    if (!this.ready) return;
+    const dt = deltaMs / 1000;
+    this.handleInput(deltaMs);
+
+    // blocos que mudaram (caixa quebrada, caixa que voltou)
+    for (const [i, t] of this.state.tileQueue) {
+      const x = i % MAP_W, y = (i / MAP_W) | 0;
+      this.layer.putTileAt(tileIndex(t, x, y), x, y);
+    }
+    this.state.tileQueue = [];
+
+    this.syncPickups();
+    this.syncChests();
+    const players = this.state.players(dt);
+    this.drawPlayers(players);
+    this.drawCar();
+    this.drawBombs();
+    this.drawRopes(players);
+    for (const e of this.state.takeEvents()) this.onEvent(e);
+
+    const me = players.find((p) => p.id === this.state.me);
+    if (me) this.camTarget.setPosition(me.rx * S, me.ry * S);
+    this.drawMinimap(players);
+    this.updateHud(me);
+  }
+
+  private handleInput(deltaMs: number) {
+    const k = this.keys;
+    const J = Phaser.Input.Keyboard.JustDown;
+    if (J(k.SPACE)) this.latch.bomb = true;
+    if (J(k.Q)) this.latch.use1 = true;
+    if (J(k.E)) this.latch.use2 = true;
+    if (J(k.F)) this.latch.act = true;
+    if (J(k.M)) this.hud.toast(toggleMute() ? "Som desligado (M)" : "Som ligado (M)");
+    this.sendAcc += deltaMs;
+    const step = 1000 / TICK_RATE;
+    if (this.sendAcc > step * 4) this.sendAcc = step;
+    while (this.sendAcc >= step) {
+      this.sendAcc -= step;
+      const dx = (k.RIGHT.isDown || k.D.isDown ? 1 : 0) - (k.LEFT.isDown || k.A.isDown ? 1 : 0);
+      const dy = (k.DOWN.isDown || k.S.isDown ? 1 : 0) - (k.UP.isDown || k.W.isDown ? 1 : 0);
+      const input = this.state.makeInput(dx, dy, { ...this.latch });
+      if (this.latch.bomb) sfx.drop();
+      this.latch = { bomb: false, use1: false, use2: false, act: false };
+      this.transport.send(input);
+    }
+  }
+
+  private syncPickups() {
+    if (this.pickupsVersion === this.state.pickupsVersion) {
+      const t = this.time.now / 300;
+      for (const [id, img] of this.pickupViews) img.y = img.getData("baseY") + Math.sin(t + id) * 2;
+      return;
+    }
+    this.pickupsVersion = this.state.pickupsVersion;
+    for (const [id, img] of this.pickupViews) {
+      if (!this.state.pickups.has(id)) {
+        img.destroy();
+        this.pickupViews.delete(id);
+      }
+    }
+    for (const p of this.state.pickups.values()) {
+      if (this.pickupViews.has(p.id)) continue;
+      const img = this.add.image(p.x * S + S / 2, p.y * S + S / 2, `pk-${p.kind}`).setDepth(2);
+      img.setData("baseY", img.y);
+      if (p.kind !== "coin") img.setScale(0.95);
+      this.pickupViews.set(p.id, img);
+      this.mini?.ignore(img);
+    }
+  }
+
+  private syncChests() {
+    if (this.chestsVersion === this.state.chestsVersion) return;
+    this.chestsVersion = this.state.chestsVersion;
+    for (const [id, img] of this.chestViews) {
+      if (!this.state.chests.has(id)) {
+        img.destroy();
+        this.chestViews.delete(id);
+      }
+    }
+    for (const c of this.state.chests.values()) {
+      if (this.chestViews.has(c.id)) continue;
+      const img = this.add.image(c.x * S + S / 2, c.y * S + S / 2, c.rare ? "chest-rare" : "chest").setDepth(3);
+      this.chestViews.set(c.id, img);
+      if (c.rare) this.tweens.add({ targets: img, scale: 1.08, yoyo: true, repeat: -1, duration: 700 });
+    }
+  }
+
+  private drawPlayers(players: ViewPlayer[]) {
+    const seen = new Set<string>();
+    for (const p of players) {
+      seen.add(p.id);
+      let v = this.views.get(p.id);
+      const key = this.ensureCharTexture(p.look);
+      if (!v) {
+        const shadow = this.add.ellipse(0, 12, 26, 9, 0x000000, 0.22);
+        const body = this.add.image(0, -4, key).setScale(0.42);
+        const isMe = p.id === this.state.me;
+        const label = this.add
+          .text(0, -34, p.look.name, {
+            fontFamily: "Nunito, sans-serif", fontSize: "12px", fontStyle: "bold", color: isMe ? "#fff27a" : "#ffffff",
+            stroke: "#1a1d24", strokeThickness: 3,
+          })
+          .setOrigin(0.5, 1);
+        const root = this.add.container(0, 0, [shadow, body, label]);
+        this.mini?.ignore(root);
+        v = { root, body, shadow, label, key };
+        this.views.set(p.id, v);
+      }
+      if (v.key !== key) {
+        v.body.setTexture(key);
+        v.key = key;
+      }
+      const visible = p.alive && p.seat < 0;
+      v.root.setVisible(visible);
+      if (!visible) continue;
+      const moving = p.moving || !!p.hook;
+      const bob = moving ? Math.abs(Math.sin(this.time.now / 70)) * 3 : 0;
+      v.root.setPosition(p.rx * S, p.ry * S);
+      v.root.setDepth(10 + p.ry);
+      v.body.y = -4 - bob;
+      v.body.setFlipX(p.dir === 1);
+      v.body.setAngle(p.stun ? Math.sin(this.time.now / 40) * 12 : moving ? Math.sin(this.time.now / 90) * 4 : 0);
+      v.root.setAlpha(p.inv ? (Math.floor(this.time.now / 100) % 2 ? 0.45 : 1) : 1);
+    }
+    for (const [id, v] of this.views) {
+      if (!seen.has(id)) {
+        v.root.destroy();
+        this.views.delete(id);
+      }
+    }
+  }
+
+  private drawCar() {
+    const c = this.state.car();
+    if (!c || !c.alive) {
+      this.car.setVisible(false);
+      return;
+    }
+    this.car.setVisible(true);
+    this.car.setPosition(c.x * S, c.y * S);
+    this.car.setDepth(10 + c.y + 0.1);
+    this.car.setAngle([90, 180, -90, 0][c.dir]);
+  }
+
+  private drawBombs() {
+    const bombs = this.state.bombs();
+    const seen = new Set<number>();
+    const pulse = 1 + Math.sin(this.time.now / 90) * 0.06;
+    for (const b of bombs) {
+      seen.add(b.id);
+      let img = this.bombViews.get(b.id);
+      if (!img) {
+        img = this.add.image(0, 0, b.remote ? "bomb-remote" : "bomb");
+        this.bombViews.set(b.id, img);
+        this.mini?.ignore(img);
+      }
+      let x = b.x, y = b.y, lift = 0;
+      if (b.fly >= 0) {
+        x = b.fx + (b.x - b.fx) * b.fly;
+        y = b.fy + (b.y - b.fy) * b.fly;
+        lift = Math.sin(b.fly * Math.PI) * S * 1.3;
+      }
+      img.setPosition(x * S, y * S - lift);
+      img.setDepth(lift ? 55 : 4 + y * 0.001);
+      const urgent = !b.remote && b.timer < 0.8;
+      img.setScale(urgent ? pulse * 1.08 : pulse);
+      img.setTint(urgent && Math.floor(this.time.now / 80) % 2 ? 0xff8a8a : 0xffffff);
+    }
+    for (const [id, img] of this.bombViews) {
+      if (!seen.has(id)) {
+        img.destroy();
+        this.bombViews.delete(id);
+      }
+    }
+  }
+
+  private drawRopes(players: ViewPlayer[]) {
+    this.rope.clear();
+    for (const p of players) {
+      const a = this.hookAnchors.get(p.id);
+      if (!p.hook || !a) continue;
+      this.rope.lineStyle(3, 0xe9eef6, 1);
+      this.rope.lineBetween(p.rx * S, p.ry * S - 6, a.x * S, a.y * S);
+      this.rope.fillStyle(0xc0c8d4, 1);
+      this.rope.fillCircle(a.x * S, a.y * S, 4);
+    }
+  }
+
+  private onEvent(e: GameEvent) {
+    const me = this.state.mePlayer;
+    switch (e.type) {
+      case "boom": {
+        for (const [x, y] of e.cells) {
+          const f = this.add.image(x * S + S / 2, y * S + S / 2, "flame").setDepth(50).setScale(1.15);
+          this.mini?.ignore(f);
+          this.tweens.add({ targets: f, alpha: 0, scale: 0.7, duration: 480, ease: "Quad.easeIn", onComplete: () => f.destroy() });
+        }
+        const d = me ? Math.hypot(me.x - e.x, me.y - e.y) : 99;
+        const near = Math.max(0, 1 - d / 18);
+        if (near > 0) {
+          sfx.boom(near);
+          if (d < 7) this.cameras.main.shake(140, 0.004 * near);
+        }
+        break;
+      }
+      case "carboom": {
+        const f = this.add.image(e.x * S, e.y * S, "flame").setDepth(56).setScale(3);
+        this.tweens.add({ targets: f, alpha: 0, scale: 4.5, duration: 700, onComplete: () => f.destroy() });
+        sfx.carBoom();
+        this.cameras.main.shake(260, 0.008);
+        this.hud.toast("O carro explodiu! Volta daqui a pouco.");
+        break;
+      }
+      case "get":
+        if (e.id === this.state.me) {
+          if (e.kind === "coin") sfx.coin();
+          else if ((EQUIP_KINDS as string[]).includes(e.kind)) {
+            sfx.equip();
+            this.hud.toast(`${PICKUP_LABEL[e.kind]}: ${EQUIP_HELP[e.kind as EquipKind]}`, 3200);
+          } else {
+            sfx.power();
+            this.hud.toast(PICKUP_LABEL[e.kind]);
+          }
+        }
+        break;
+      case "down":
+        if (e.id === this.state.me) {
+          sfx.down();
+          this.hud.toast("Você foi derrubado e perdeu metade das moedas.", 2600);
+        } else if (e.by === this.state.me) {
+          const v = this.state.latest?.players.find((p) => p.id === e.id);
+          this.hud.toast(`Você derrubou ${v?.look.name ?? "alguém"}!`);
+        }
+        break;
+      case "chest":
+        if (me && Math.hypot(me.x - e.x, me.y - e.y) < 12) {
+          const t = this.add
+            .text(e.x * S + S / 2, e.y * S, e.rare ? "Baú raro!" : "Baú aberto", {
+              fontFamily: "Nunito, sans-serif", fontSize: "13px", fontStyle: "bold", color: e.rare ? "#f0d2ff" : "#ffe58a",
+              stroke: "#1a1d24", strokeThickness: 3,
+            })
+            .setOrigin(0.5)
+            .setDepth(80);
+          this.mini?.ignore(t);
+          this.tweens.add({ targets: t, y: t.y - 30, alpha: 0, duration: 1200, onComplete: () => t.destroy() });
+        }
+        break;
+      case "hook":
+        this.hookAnchors.set(e.id, { x: e.x, y: e.y });
+        if (e.id === this.state.me) sfx.hook();
+        break;
+      case "honk":
+        if (me && Math.hypot(me.x - e.x, me.y - e.y) < 14) sfx.honk();
+        break;
+      case "round":
+        if (e.phase === "play") this.hud.toast("Nova rodada! Junte o máximo de moedas.", 2600);
+        break;
+      case "car":
+        break;
+    }
+  }
+
+  private drawMinimap(players: ViewPlayer[]) {
+    const g = this.miniDots;
+    g.clear();
+    if (!this.mini || !this.mini.visible) return;
+    const r = 34;
+    for (const c of this.state.chests.values()) {
+      g.fillStyle(c.rare ? 0xd08cff : 0xf4c542, 1);
+      g.fillRect(c.x * S + S / 2 - r * 0.6, c.y * S + S / 2 - r * 0.6, r * 1.2, r * 1.2);
+    }
+    const car = this.state.car();
+    if (car?.alive) {
+      g.fillStyle(0xf2b630, 1);
+      g.fillRect(car.x * S - r, car.y * S - r * 0.7, r * 2, r * 1.4);
+    }
+    for (const p of players) {
+      if (!p.alive) continue;
+      const isMe = p.id === this.state.me;
+      g.fillStyle(isMe ? 0xffffff : 0xff4d5e, 1);
+      g.fillCircle(p.rx * S, p.ry * S, isMe ? r * 1.4 : r);
+    }
+    const view = this.cameras.main.worldView;
+    g.lineStyle(14, 0xffffff, 0.8);
+    g.strokeRect(view.x, view.y, view.width, view.height);
+  }
+
+  private updateHud(me: ViewPlayer | undefined) {
+    const s = this.state.latest;
+    if (!s) return;
+    let hint = "";
+    const car = s.car;
+    if (me && me.alive) {
+      if (me.seat === 0) hint = "Você está dirigindo. F sai do carro. Espaço buzina.";
+      else if (me.seat === 1) hint = "Você é o passageiro. Espaço solta bomba pela janela. F sai.";
+      else if (car.alive && Math.hypot(car.x - me.x, car.y - me.y) <= CAR_ENTER_DIST && (!car.driver || !car.passenger))
+        hint = car.driver ? "F para entrar como passageiro" : "F para dirigir o carro";
+    }
+    this.hud.setData({
+      me: s.players.find((p) => p.id === this.state.me),
+      players: s.players,
+      timeLeft: s.timeLeft,
+      phase: s.phase,
+      hint,
+      ping: this.transport.ping,
+      online: this.transport.online,
+    });
+  }
+}
+
+export class HudScene extends Phaser.Scene {
+  private timer!: Phaser.GameObjects.Text;
+  private stats!: Phaser.GameObjects.Text;
+  private coins!: Phaser.GameObjects.Text;
+  private board!: Phaser.GameObjects.Text;
+  private hint!: Phaser.GameObjects.Text;
+  private help!: Phaser.GameObjects.Text;
+  private toastText!: Phaser.GameObjects.Text;
+  private center!: Phaser.GameObjects.Text;
+  private shade!: Phaser.GameObjects.Rectangle;
+  private slots: Array<{ bg: Phaser.GameObjects.Rectangle; icon: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; key: Phaser.GameObjects.Text }> = [];
+  private panel!: Phaser.GameObjects.Rectangle;
+  private coinIcon!: Phaser.GameObjects.Image;
+  private toastTimer?: Phaser.Time.TimerEvent;
+  private last = "";
+  private error = "";
+
+  constructor() {
+    super("hud");
+  }
+
+  create() {
+    const font = { fontFamily: "Nunito, sans-serif", color: "#ffffff", stroke: "#10131a", strokeThickness: 4 };
+    this.panel = this.add.rectangle(10, 10, 236, 84, 0x10131a, 0.55).setOrigin(0, 0);
+    this.coinIcon = this.add.image(34, 34, "icon-coin").setScale(0.9);
+    this.coins = this.add.text(56, 18, "0", { ...font, fontSize: "26px", fontStyle: "bold", color: "#ffd84a" });
+    this.stats = this.add.text(20, 58, "", { ...font, fontSize: "13px", strokeThickness: 3 });
+    this.timer = this.add.text(0, 12, "5:00", { ...font, fontSize: "30px", fontStyle: "bold" }).setOrigin(0.5, 0);
+    this.board = this.add.text(0, 14, "", { ...font, fontSize: "13px", strokeThickness: 3, align: "right", lineSpacing: 2 }).setOrigin(1, 0);
+    this.hint = this.add.text(0, 0, "", { ...font, fontSize: "16px", fontStyle: "bold", color: "#fff27a" }).setOrigin(0.5, 1);
+    this.help = this.add
+      .text(0, 0, "Setas ou WASD andam  ·  Espaço solta bomba  ·  Q e E usam equipamento  ·  F entra no carro  ·  M som", {
+        ...font, fontSize: "12px", strokeThickness: 3, color: "#d7dde8",
+      })
+      .setOrigin(0.5, 1);
+    this.toastText = this.add.text(0, 60, "", { ...font, fontSize: "17px", fontStyle: "bold", align: "center" }).setOrigin(0.5, 0).setAlpha(0);
+    this.shade = this.add.rectangle(0, 0, 10, 10, 0x0b0e14, 0.72).setOrigin(0, 0).setVisible(false);
+    this.center = this.add.text(0, 0, "", { ...font, fontSize: "20px", align: "center", lineSpacing: 6 }).setOrigin(0.5).setVisible(false);
+    for (let i = 0; i < 2; i++) {
+      const bg = this.add.rectangle(0, 0, 150, 52, 0x10131a, 0.6).setOrigin(0, 0).setStrokeStyle(2, 0x6b5aa8, 0.8);
+      const icon = this.add.image(0, 0, "icon-glove").setVisible(false);
+      const label = this.add.text(0, 0, "vazio", { ...font, fontSize: "13px", strokeThickness: 3, color: "#c9cfdb" });
+      const key = this.add.text(0, 0, i === 0 ? "Q" : "E", { ...font, fontSize: "15px", fontStyle: "bold", color: "#d8b4ff" });
+      this.slots.push({ bg, icon, label, key });
+    }
+    this.scale.on("resize", () => this.layout());
+    this.layout();
+  }
+
+  private layout() {
+    const w = this.scale.width, h = this.scale.height;
+    this.timer.setX(w / 2);
+    this.board.setX(w - 14);
+    this.hint.setPosition(w / 2, h - 78);
+    this.help.setPosition(w / 2, h - 8);
+    this.toastText.setX(w / 2);
+    this.shade.setSize(w, h);
+    this.center.setPosition(w / 2, h / 2);
+    this.slots.forEach((s, i) => {
+      const x = 12 + i * 160, y = h - 82;
+      s.bg.setPosition(x, y);
+      s.icon.setPosition(x + 34, y + 27);
+      s.key.setPosition(x + 6, y + 2);
+      s.label.setPosition(x + 62, y + 17);
+    });
+    this.help.setVisible(w > 760);
+  }
+
+  toast(msg: string, ms = 1800) {
+    this.toastText.setText(msg).setAlpha(1);
+    this.toastTimer?.remove();
+    this.toastTimer = this.time.delayedCall(ms, () => this.tweens.add({ targets: this.toastText, alpha: 0, duration: 300 }));
+  }
+
+  showError(msg: string) {
+    this.error = msg;
+    this.shade.setVisible(true);
+    this.center.setVisible(true).setText(`${msg}\n\nRecarregue a página para tentar de novo.`);
+  }
+
+  setData(d: HudData) {
+    if (!this.timer || this.error) return;
+    const m = Math.floor(d.timeLeft / 60), s = Math.floor(d.timeLeft % 60);
+    this.timer.setText(d.phase === "play" ? `${m}:${String(s).padStart(2, "0")}` : "Fim da rodada");
+    this.timer.setColor(d.phase === "play" && d.timeLeft < 30 ? "#ff8a8a" : "#ffffff");
+    const me = d.me;
+    if (me) {
+      this.coins.setText(String(me.coins));
+      this.stats.setText(`Alcance ${me.range}  ·  Bombas ${me.bombs}  ·  Vel. ${me.speed}${me.kick ? "  ·  Chute" : ""}${d.online ? `  ·  ${d.ping} ms` : ""}`);
+      this.panel.width = Math.max(236, this.stats.width + 22);
+      me.eq.forEach((k, i) => {
+        const slot = this.slots[i];
+        if (k) {
+          slot.icon.setTexture(`icon-${k}`).setVisible(true);
+          slot.label.setText(PICKUP_LABEL[k]).setColor("#ffffff");
+        } else {
+          slot.icon.setVisible(false);
+          slot.label.setText("vazio").setColor("#8a93a6");
+        }
+      });
+    }
+    const ranked = [...d.players].sort((a, b) => b.coins - a.coins);
+    const boardText = ranked.map((p, i) => `${i + 1}. ${p.look.name}${p.bot ? " (bot)" : ""}   ${p.coins}`).join("\n");
+    if (boardText !== this.last) {
+      this.board.setText(boardText);
+      this.last = boardText;
+    }
+    this.hint.setText(d.hint);
+
+    if (d.phase === "end") {
+      const lines = ranked.slice(0, 8).map((p, i) => `${i + 1}º  ${p.look.name}  ·  ${p.coins} moedas${p.id === me?.id ? "  ← você" : ""}`);
+      this.shade.setVisible(true);
+      this.center
+        .setVisible(true)
+        .setText(`${GAME_TITLE}: caça ao tesouro\n${ranked[0]?.look.name ?? ""} venceu!\n\n${lines.join("\n")}\n\nNova rodada em ${Math.ceil(d.timeLeft)} s`);
+    } else if (me && !me.alive) {
+      this.shade.setVisible(false);
+      this.center.setVisible(true).setText(`Você foi derrubado\nVolta em ${me.respawnIn} s`);
+    } else {
+      this.shade.setVisible(false);
+      this.center.setVisible(false);
+    }
+  }
+}
+
+export function startGame(parent: HTMLElement, transport: Transport): Phaser.Game {
+  return new Phaser.Game({
+    type: Phaser.AUTO,
+    parent,
+    backgroundColor: "#1b3a24",
+    scale: { mode: Phaser.Scale.RESIZE, width: parent.clientWidth, height: parent.clientHeight },
+    render: { antialias: true, roundPixels: true },
+    scene: [],
+    callbacks: {
+      postBoot: (game) => {
+        (window as unknown as { __game: Phaser.Game }).__game = game;
+        game.scene.add("hud", HudScene, false);
+        game.scene.add("world", WorldScene, true, { transport });
+      },
+    },
+  });
+}

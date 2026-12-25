@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estopim: protótipo</title>
+<meta name="claude:search" content="Protótipo jogável do Estopim, um jogo de aventura visto de cima onde você solta bombas, abre baús, junta moedas e dirige um carro num mundo aberto. Você cria seu personagem, escolhe cores, chapéu e rosto, e joga uma caça ao tesouro de cinco minutos contra bots. Lembra jogos de arena com bombas, mas num mapa grande com lago, ruínas e estradas.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<div id="game"></div>
+<main id="creator">
+  <section class="stage">
+    <h1>Estopim</h1>
+    <p class="tag">Bombas, baús e um carro num mundo aberto</p>
+    <canvas id="preview" width="260" height="300" aria-label="Prévia do personagem"></canvas>
+    <p class="mini">Protótipo 0.1 · arte provisória</p>
+  </section>
+  <section class="form">
+    <h2>Monte seu personagem</h2>
+    <label class="field">Nome
+      <input id="name" maxlength="14" autocomplete="off" placeholder="Seu nome no jogo">
+    </label>
+    <div class="field"><span>Cor do corpo</span><div class="swatches" id="body"></div></div>
+    <div class="field"><span>Cor da roupa</span><div class="swatches" id="outfit"></div></div>
+    <div class="field"><span>Chapéu ou acessório</span><div class="chips" id="hat"></div></div>
+    <div class="field"><span>Rosto</span><div class="chips" id="face"></div></div>
+    <div class="play">
+      <div class="row">
+        <button id="playLocal" class="primary">Jogar agora com bots</button>
+        <label class="bots">Bots
+          <select id="botCount"><option>3</option><option selected>5</option><option>7</option></select>
+        </label>
+      </div>
+      <div id="onlineBox" class="online">
+        <div class="row">
+          <button id="playOnline">Jogar online</button>
+          <input id="server" aria-label="Endereço do servidor" spellcheck="false">
+        </div>
+      </div>
+      <p id="offlineNote" class="note" hidden>Esta versão roda inteira no seu navegador, com bots. O multiplayer online entre pessoas precisa do servidor publicado.</p>
+    </div>
+    <details class="how">
+      <summary>Como jogar</summary>
+      <ul>
+        <li><b>Setas ou WASD:</b> andar. <b>Espaço:</b> soltar bomba.</li>
+        <li><b>F:</b> entrar e sair do carro amarelo. O passageiro solta bombas pela janela.</li>
+        <li><b>Q e E:</b> usar os equipamentos dos baús roxos: luva, gancho e detonador.</li>
+        <li>Abra baús com bombas e junte moedas. Em 5 minutos, quem tiver mais moedas vence.</li>
+        <li>Na ilha do lago tem um baú raro. Só o gancho chega lá, pelos postes de pedra.</li>
+      </ul>
+    </details>
+  </section>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
