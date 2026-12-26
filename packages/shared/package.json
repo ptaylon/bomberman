@@ -5,5 +5,5 @@
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
-  "scripts": { "test": "tsx src/sim.test.ts && tsx src/lobby.test.ts" }
+  "scripts": { "test": "tsx src/sim.test.ts && tsx src/lobby.test.ts && tsx src/items.test.ts" }
 }

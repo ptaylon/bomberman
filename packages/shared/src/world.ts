@@ -5,7 +5,10 @@ import {
   DIRS, DT, END_SECONDS, EQUIP_KINDS, FLAME_TIME, FUSE, HOOK_COOLDOWN, HOOK_RANGE, HOOK_SPEED, INVULN_TIME,
   KICK_SPEED, MAX_BOMBS, MAX_PLAYERS, MAX_RANGE, MAX_SPEED_LVL, PICKUP_LIFETIME, POWER_KINDS, RARE_RESPAWN,
   REMOTE_FUSE_MAX, RESPAWN_TIME, ROUND_SECONDS, SPEED_STEP, THROW_DIST, THROW_TIME, Tile, isSolidTile,
-  isWalkableTile, type EquipKind, type PickupKind, type PowerKind,
+  isWalkableTile, type EquipKind, type PickupKind, type PowerKind, type MountKind, type BoostKind,
+  BOOST_KINDS, BRICK_COOLDOWN, CAPIVARA_SPEED_MUL, DRONE_EVERY, DRONE_RADIUS, DRONE_TIME, MOUNT_INVULN, MOUNT_KINDS,
+  NET_COOLDOWN, NET_RANGE, NET_STUN, PEPPER_BONUS, PEPPER_TIME, ROLL_COOLDOWN, ROLL_DIST, ROLL_SPEED, SHOUT_COOLDOWN,
+  SHOUT_RADIUS, SHOUT_STUN, isBoostKind, isMountKind,
 } from "./constants.js";
 import { generateMap, idx, type GameMap } from "./map.js";
 import { moveOnGrid, type MoveCtx, type Mover } from "./movement.js";
@@ -35,6 +38,25 @@ export interface Player extends Mover {
   last: PlayerInput;
   ack: number;
   moving: boolean;
+  mount: MountKind | null;
+  mountCd: number;
+  roll: { dx: number; dy: number; left: number } | null;
+  shield: boolean;
+  pepper: number;
+  drone: number;
+  droneAcc: number;
+  toolCd: number;
+}
+
+/** Velocidade a pé (blocos por segundo), igual no servidor e na previsão do navegador. */
+export function speedFor(speedLvl: number, pepper: boolean, mount: MountKind | null): number {
+  const v = BASE_SPEED + speedLvl * SPEED_STEP + (pepper ? PEPPER_BONUS : 0);
+  return mount === "capivara" ? v * CAPIVARA_SPEED_MUL : v;
+}
+
+/** Bloco onde um jogador consegue pisar: a capivara também entra na água. */
+export function walkableForMount(t: number, mount: MountKind | null): boolean {
+  return isWalkableTile(t) || (mount === "capivara" && t === Tile.Water);
 }
 
 export interface Bomb {
@@ -108,6 +130,7 @@ export class World {
   private tileChanges: Array<[number, number]> = [];
   private pickupsDirty = true;
   private chestsDirty = true;
+  private builtCrates = new Set<number>(); // caixas levantadas com o tijolo (não dão prêmio)
 
   constructor(seed = 20261225) {
     this.seed = seed;
@@ -170,7 +193,7 @@ export class World {
 
   readonly playerCtx: MoveCtx = {
     blocked: (cx, cy, m) => {
-      if (!isWalkableTile(this.tileAt(cx, cy))) return true;
+      if (!walkableForMount(this.tileAt(cx, cy), (m as Player).mount ?? null)) return true;
       if (this.chestAt(cx, cy)) return true;
       const b = this.bombAt(cx, cy);
       if (b && !(m as Player).pass?.has(b.id)) return true;
@@ -188,6 +211,7 @@ export class World {
       id, look: sanitizeLook(look), bot, x: 0, y: 0, dir: 0, alive: true, respawn: 0, invuln: INVULN_TIME, stun: 0,
       coins: 0, range: 2, maxBombs: 1, speedLvl: 0, kick: false, equip: [null, null], equipAge: [0, 0], seat: -1,
       hook: null, hookCd: 0, pass: new Set(), queue: [], last: { seq: 0, dx: 0, dy: 0 }, ack: 0, moving: false,
+      mount: null, mountCd: 0, roll: null, shield: false, pepper: 0, drone: 0, droneAcc: 0, toolCd: 0,
     };
     this.placeAtSpawn(p);
     this.players.set(id, p);
@@ -237,7 +261,17 @@ export class World {
   }
 
   speedOf(p: Player) {
-    return BASE_SPEED + p.speedLvl * SPEED_STEP;
+    return speedFor(p.speedLvl, p.pepper > 0, p.mount);
+  }
+
+  /** O jogador consegue pisar neste bloco (sem contar bombas)? */
+  walkableFor(p: Player, x: number, y: number): boolean {
+    return walkableForMount(this.tileAt(x, y), p.mount) && !this.chestAt(x, y);
+  }
+
+  /** Coloca um item no chão (usado em testes e ferramentas de depuração). */
+  spawnPickup(kind: PickupKind, x: number, y: number, value = 1) {
+    this.addPickup(kind, x, y, value);
   }
 
   activeBombs(owner: string) {
@@ -293,6 +327,9 @@ export class World {
     const inp = this.consumeInput(p);
     p.invuln = Math.max(0, p.invuln - DT);
     p.hookCd = Math.max(0, p.hookCd - DT);
+    p.mountCd = Math.max(0, p.mountCd - DT);
+    p.toolCd = Math.max(0, p.toolCd - DT);
+    p.pepper = Math.max(0, p.pepper - DT);
     p.moving = false;
 
     if (!p.alive) {
@@ -320,8 +357,15 @@ export class World {
       return;
     }
 
+    this.stepDrone(p);
+
     if (p.stun > 0) {
       p.stun -= DT;
+      return;
+    }
+
+    if (p.roll) {
+      this.stepRoll(p);
       return;
     }
 
@@ -361,8 +405,126 @@ export class World {
     if (inp.bomb) this.placeBomb(p, Math.floor(p.x), Math.floor(p.y));
     if (inp.use1) this.useEquip(p, 0);
     if (inp.use2) this.useEquip(p, 1);
-    if (inp.act) this.tryEnterCar(p);
+    if (inp.act) {
+      if (p.mount) this.useMount(p);
+      else this.tryEnterCar(p);
+    }
     this.collect(p);
+  }
+
+  // ---------- montarias ----------
+  private useMount(p: Player) {
+    if (p.mountCd > 0 || !p.mount) return;
+    if (p.mount === "tatu") {
+      const [dx, dy] = DIRS[p.dir];
+      p.roll = { dx, dy, left: ROLL_DIST };
+      p.mountCd = ROLL_COOLDOWN;
+      p.hook = null;
+      this.events.push({ type: "roll", id: p.id });
+    } else if (p.mount === "tucano") {
+      p.mountCd = SHOUT_COOLDOWN;
+      for (const o of this.players.values()) {
+        if (o === p || !o.alive || o.seat >= 0 || o.invuln > 0) continue;
+        if (Math.hypot(o.x - p.x, o.y - p.y) > SHOUT_RADIUS) continue;
+        o.stun = Math.max(o.stun, SHOUT_STUN);
+        o.roll = null;
+      }
+      this.events.push({ type: "shout", id: p.id, x: p.x, y: p.y });
+    }
+    // a capivara não tem botão: ela nada sozinha
+  }
+
+  private stepRoll(p: Player) {
+    const r = p.roll!;
+    const dist = Math.min(r.left, ROLL_SPEED * DT);
+    const res = moveOnGrid(this.playerCtx, p, r.dx, r.dy, dist);
+    r.left -= res.moved;
+    p.moving = res.moved > 1e-4;
+    if (res.blocked) {
+      // o tatu empurra a bomba que estiver no caminho
+      const [bx, by] = res.blocked;
+      const b = this.bombAt(bx, by);
+      if (b && b.vx === 0 && b.vy === 0 && !p.pass.has(b.id)) {
+        b.vx = r.dx * KICK_SPEED;
+        b.vy = r.dy * KICK_SPEED;
+      }
+    }
+    if (res.moved < dist - 1e-4 || r.left <= 1e-4) p.roll = null;
+    this.updatePass(p);
+    this.collect(p);
+  }
+
+  /** Perde a montaria (ou o escudo) no lugar de ser derrubado. */
+  private hitPlayer(p: Player, by: string | null) {
+    if (p.shield) {
+      p.shield = false;
+      p.invuln = MOUNT_INVULN;
+      this.events.push({ type: "shield", id: p.id });
+      return;
+    }
+    if (p.mount) {
+      const kind = p.mount;
+      p.mount = null;
+      p.roll = null;
+      p.invuln = MOUNT_INVULN;
+      this.events.push({ type: "mount", id: p.id, kind, on: false });
+      // caiu da capivara no meio da água: nada até a margem mais próxima
+      if (!isWalkableTile(this.tileAt(Math.floor(p.x), Math.floor(p.y)))) this.moveToLand(p);
+      return;
+    }
+    this.downPlayer(p, by);
+  }
+
+  private moveToLand(p: Player) {
+    const sx = Math.floor(p.x), sy = Math.floor(p.y);
+    const seen = new Set<number>([idx(sx, sy)]);
+    let frontier: Array<[number, number]> = [[sx, sy]];
+    for (let r = 0; r < 20 && frontier.length; r++) {
+      const next: Array<[number, number]> = [];
+      for (const [fx, fy] of frontier)
+        for (const [dx, dy] of DIRS) {
+          const nx = fx + dx, ny = fy + dy;
+          if (!this.inBounds(nx, ny) || seen.has(idx(nx, ny))) continue;
+          seen.add(idx(nx, ny));
+          const t = this.tileAt(nx, ny);
+          if (isWalkableTile(t) && !this.chestAt(nx, ny) && !this.bombAt(nx, ny)) {
+            p.x = nx + 0.5;
+            p.y = ny + 0.5;
+            p.pass.clear();
+            return;
+          }
+          if (!isSolidTile(t)) next.push([nx, ny]);
+        }
+      frontier = next;
+    }
+    const [x, y] = this.map.spawns[0];
+    p.x = x + 0.5;
+    p.y = y + 0.5;
+  }
+
+  // ---------- drone ----------
+  private stepDrone(p: Player) {
+    if (p.drone <= 0) return;
+    p.drone = Math.max(0, p.drone - DT);
+    p.droneAcc += DT;
+    if (p.droneAcc < DRONE_EVERY) return;
+    p.droneAcc = 0;
+    let best: Pickup | null = null;
+    let bestD = DRONE_RADIUS + 0.01;
+    for (const pk of this.pickups.values()) {
+      if (pk.kind !== "coin") continue;
+      if (pk.blockFor === p.id && this.time < pk.blockUntil) continue;
+      const d = Math.hypot(pk.x + 0.5 - p.x, pk.y + 0.5 - p.y);
+      if (d < bestD) {
+        bestD = d;
+        best = pk;
+      }
+    }
+    if (!best) return;
+    p.coins += best.value;
+    this.pickups.delete(best.id);
+    this.pickupsDirty = true;
+    this.events.push({ type: "drone", id: p.id, x: best.x, y: best.y });
   }
 
   private updatePass(p: Player) {
@@ -425,7 +587,53 @@ export class World {
         }
       }
       p.hookCd = 0.4; // errou: nada à frente
+    } else if (k === "brick") {
+      if (p.toolCd > 0) return;
+      const tx = cx + dx, ty = cy + dy;
+      if (!this.canBuild(tx, ty)) return;
+      this.setTile(tx, ty, Tile.Crate);
+      this.builtCrates.add(idx(tx, ty));
+      p.toolCd = BRICK_COOLDOWN;
+    } else if (k === "net") {
+      if (p.toolCd > 0) return;
+      p.toolCd = NET_COOLDOWN;
+      let ex = cx, ey = cy;
+      let hit: Player | null = null;
+      for (let d = 1; d <= NET_RANGE && !hit; d++) {
+        const tx = cx + dx * d, ty = cy + dy * d;
+        const t = this.tileAt(tx, ty);
+        if (isSolidTile(t) || t === Tile.Crate || this.chestAt(tx, ty) || !this.inBounds(tx, ty)) break;
+        ex = tx;
+        ey = ty;
+        for (const o of this.players.values()) {
+          if (o === p || !o.alive || o.seat >= 0) continue;
+          if (Math.floor(o.x) === tx && Math.floor(o.y) === ty) {
+            hit = o;
+            break;
+          }
+        }
+      }
+      if (hit && hit.invuln <= 0) {
+        hit.stun = Math.max(hit.stun, NET_STUN);
+        hit.roll = null;
+        hit.hook = null;
+      }
+      this.events.push({ type: "net", id: p.id, x: p.x, y: p.y, tx: ex + 0.5, ty: ey + 0.5, hit: hit && hit.invuln <= 0 ? hit.id : null });
     }
+  }
+
+  private canBuild(x: number, y: number): boolean {
+    const t = this.tileAt(x, y);
+    if (t !== Tile.Grass && t !== Tile.Floor && t !== Tile.Sand && t !== Tile.Road) return false;
+    if (this.chestAt(x, y) || this.bombAt(x, y) || this.pickupAt(x, y) || this.flames.has(idx(x, y))) return false;
+    if (this.bombs.some((b) => b.fly && Math.floor(b.fly.tx) === x && Math.floor(b.fly.ty) === y)) return false;
+    for (const o of this.players.values()) {
+      if (!o.alive) continue;
+      if (Math.abs(o.x - x - 0.5) < 0.95 && Math.abs(o.y - y - 0.5) < 0.95) return false;
+    }
+    const c = this.car;
+    if (c.alive && Math.abs(c.x - x - 0.5) < 1.2 && Math.abs(c.y - y - 0.5) < 1.2) return false;
+    return true;
   }
 
   private collect(p: Player) {
@@ -439,7 +647,26 @@ export class World {
     else if (k === "bombs") p.maxBombs = Math.min(MAX_BOMBS, p.maxBombs + 1);
     else if (k === "speed") p.speedLvl = Math.min(MAX_SPEED_LVL, p.speedLvl + 1);
     else if (k === "kick") p.kick = true;
-    else {
+    else if (k === "shield") p.shield = true;
+    else if (k === "pepper") p.pepper = PEPPER_TIME;
+    else if (k === "drone") {
+      p.drone = DRONE_TIME;
+      p.droneAcc = 0;
+    } else if (isMountKind(k)) {
+      if (p.seat >= 0 || p.mount === k) return; // dentro do carro não dá para montar
+      const old = p.mount;
+      p.mount = k;
+      p.mountCd = 0.4;
+      p.roll = null;
+      this.pickups.delete(pk.id);
+      this.pickupsDirty = true;
+      if (old) this.addPickup(old, cx, cy, 1, p.id);
+      // montou em cima da água? só a capivara fica; os outros vão para a margem
+      if (!walkableForMount(this.tileAt(cx, cy), k)) this.moveToLand(p);
+      this.events.push({ type: "get", id: p.id, kind: k, value: 1 });
+      this.events.push({ type: "mount", id: p.id, kind: k, on: true });
+      return;
+    } else {
       if (this.hasEquip(p, k)) return; // já tem esse equipamento
       let slot: 0 | 1 = p.equip[0] === null ? 0 : p.equip[1] === null ? 1 : p.equipAge[0] <= p.equipAge[1] ? 0 : 1;
       const old = p.equip[slot];
@@ -505,6 +732,7 @@ export class World {
   // ---------- carro ----------
   private tryEnterCar(p: Player) {
     const c = this.car;
+    if (p.mount) return; // montado não entra no carro
     if (!c.alive || Math.hypot(c.x - p.x, c.y - p.y) > CAR_ENTER_DIST) return;
     if (!c.driver) {
       c.driver = p.id;
@@ -674,12 +902,19 @@ export class World {
   private breakCrate(x: number, y: number) {
     const i = idx(x, y);
     this.setTile(x, y, this.ground[i] || Tile.Grass);
+    if (this.builtCrates.delete(i)) return; // caixa de tijolo: sem prêmio
     const roll = this.rng.next();
-    if (roll < 0.24) {
+    if (roll < 0.2) {
       const w = this.rng.next();
       const kind: PowerKind = w < 0.32 ? "range" : w < 0.64 ? "bombs" : w < 0.88 ? "speed" : "kick";
       this.addPickup(kind, x, y);
-    } else if (roll < 0.38) this.addPickup("coin", x, y, 1);
+    } else if (roll < 0.27) {
+      const w = this.rng.next();
+      const kind: BoostKind = w < 0.4 ? "shield" : w < 0.75 ? "pepper" : "drone";
+      this.addPickup(kind, x, y);
+    } else if (roll < 0.295) {
+      this.addPickup(this.rng.pick(MOUNT_KINDS), x, y);
+    } else if (roll < 0.43) this.addPickup("coin", x, y, 1);
   }
 
   private addChest(x: number, y: number, rare: boolean) {
@@ -709,7 +944,14 @@ export class World {
         const near = this.freeCellsNear(ch.x, ch.y, 2, false).filter(([x, y]) => !this.pickupAt(x, y));
         if (near.length) {
           const [x, y] = this.rng.pick(near);
-          this.addPickup(this.rng.pick(POWER_KINDS), x, y);
+          this.addPickup(this.rng.chance(0.3) ? this.rng.pick(BOOST_KINDS) : this.rng.pick(POWER_KINDS), x, y);
+        }
+      }
+      if (this.rng.chance(0.12)) {
+        const near = this.freeCellsNear(ch.x, ch.y, 2, false).filter(([x, y]) => !this.pickupAt(x, y));
+        if (near.length) {
+          const [x, y] = this.rng.pick(near);
+          this.addPickup(this.rng.pick(MOUNT_KINDS), x, y);
         }
       }
     }
@@ -719,7 +961,7 @@ export class World {
     for (const p of this.players.values()) {
       if (!p.alive || p.seat >= 0 || p.invuln > 0) continue;
       const i = idx(Math.floor(p.x), Math.floor(p.y));
-      if (this.flames.has(i)) this.downPlayer(p, this.flameOwner.get(i) ?? null);
+      if (this.flames.has(i)) this.hitPlayer(p, this.flameOwner.get(i) ?? null);
     }
     const c = this.car;
     if (c.alive && this.flames.has(idx(Math.floor(c.x), Math.floor(c.y)))) this.destroyCar();
@@ -755,6 +997,11 @@ export class World {
     p.respawn = RESPAWN_TIME;
     p.hook = null;
     p.stun = 0;
+    p.roll = null;
+    p.mount = null;
+    p.shield = false;
+    p.pepper = 0;
+    p.drone = 0;
     const cx = Math.floor(p.x), cy = Math.floor(p.y);
     const lost = Math.floor(p.coins / 2);
     p.coins -= lost;
@@ -866,6 +1113,7 @@ export class World {
     for (const c of this.chests.values()) c.id += this.nextId;
     this.nextId += 100000;
     this.rareTimers.clear();
+    this.builtCrates.clear();
     this.car = fresh.car;
     this.time = 0;
     this.phase = "play";
@@ -875,6 +1123,7 @@ export class World {
       Object.assign(p, {
         alive: true, respawn: 0, invuln: INVULN_TIME, stun: 0, coins: 0, range: 2, maxBombs: 1, speedLvl: 0, kick: false,
         equip: [null, null], equipAge: [0, 0], seat: -1, hook: null, hookCd: 0,
+        mount: null, mountCd: 0, roll: null, shield: false, pepper: 0, drone: 0, droneAcc: 0, toolCd: 0,
       });
       p.pass.clear();
       this.placeAtSpawn(p);
@@ -891,6 +1140,7 @@ export class World {
         inv: p.invuln > 0, seat: p.seat, hook: p.hook ? [p.hook.tx, p.hook.ty] : null, stun: p.stun > 0, coins: p.coins,
         range: p.range, bombs: p.maxBombs, speed: p.speedLvl, kick: p.kick, eq: [p.equip[0], p.equip[1]], ack: p.ack,
         moving: p.moving, respawnIn: Math.max(0, Math.ceil(p.respawn)),
+        mount: p.mount, shield: p.shield, pepper: p.pepper > 0, drone: Math.ceil(p.drone), rolling: !!p.roll,
       });
     }
     const c = this.car;
@@ -950,7 +1200,7 @@ export function sanitizeLook(l: Partial<Look> | undefined): Look {
     name,
     body: HEX.test(String(l?.body)) ? String(l!.body) : "#f2c094",
     outfit: HEX.test(String(l?.outfit)) ? String(l!.outfit) : "#2f7de1",
-    hat: Math.max(0, Math.min(5, Math.floor(Number(l?.hat) || 0))),
+    hat: Math.max(0, Math.min(7, Math.floor(Number(l?.hat) || 0))),
     face: Math.max(0, Math.min(2, Math.floor(Number(l?.face) || 0))),
   };
 }

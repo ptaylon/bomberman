@@ -9,7 +9,7 @@ for (const [x, y] of map.rareSpots) console.log(`baú raro em ${x},${y}: bloco $
 const world = new World(20261225);
 const bots = new BotManager(world, 3);
 bots.add(8);
-const stats = { boom: 0, down: 0, get: 0, chest: 0, carboom: 0 } as Record<string, number>;
+const stats = { boom: 0, down: 0, get: 0, chest: 0, carboom: 0, mount: 0, shield: 0, shout: 0, roll: 0, net: 0, drone: 0 } as Record<string, number>;
 const t0 = Date.now();
 let maxStep = 0;
 for (let i = 0; i < TICK_RATE * (ROUND_SECONDS + 2); i++) {
