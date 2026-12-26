@@ -195,7 +195,7 @@ function run(w: World, ticks: number) {
   q.mount = "tatu";
   w2.spawnPickup("tucano", 10, ROW);
   run(w2, 1);
-  check("pegar outra montaria troca e larga a antiga", q.mount === "tucano" && w2.pickupAt(10, ROW)?.kind === "tatu");
+  check("pegar outra montaria troca e larga a antiga", (q.mount as string) === "tucano" && w2.pickupAt(10, ROW)?.kind === "tatu");
 }
 
 // 10) mesma semente, mesmo jogo (a partida online depende disso)

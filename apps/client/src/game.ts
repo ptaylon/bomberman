@@ -1,10 +1,14 @@
 // Cenas do Phaser: o mundo (mapa, personagens, bombas, carro) e o painel por cima.
 import Phaser from "phaser";
 import {
-  CAR_ENTER_DIST, EQUIP_HELP, EQUIP_KINDS, GAME_TITLE, MAP_H, MAP_W, PICKUP_LABEL, POWER_KINDS, TICK_RATE, TILE_PX,
-  type EquipKind, type GameEvent, type Look, type PickupKind, type PlayerSnap,
+  ALL_PICKUP_KINDS, BOOST_HELP, CAR_ENTER_DIST, EQUIP_HELP, GAME_TITLE, MAP_H, MAP_W, MOUNT_HELP, MOUNT_KINDS, PICKUP_LABEL,
+  SHOUT_RADIUS, TICK_RATE, TILE_PX, Tile, isBoostKind, isEquipKind, isMountKind,
+  type GameEvent, type Look, type MountKind, type PlayerSnap,
 } from "@estopim/shared";
-import { bombCanvas, carCanvas, characterCanvas, chestCanvas, drawTileset, flameCanvas, lookKey, pickupCanvas, tileIndex } from "./art";
+import {
+  CHAR_FOOT_Y, CHAR_H, bombCanvas, carCanvas, characterCanvas, chestCanvas, drawTileset, droneCanvas, flameCanvas, lookKey,
+  mountCanvas, netCanvas, pickupCanvas, tatuBallCanvas, tileIndex, type Facing,
+} from "./art";
 import type { Transport } from "./net";
 import { GamepadInput } from "./gamepad";
 import { getBindings, keyActionLabel, padActionLabel, type KeyAction } from "./bindings";
@@ -18,10 +22,18 @@ const MINI_H = Math.round((MINI_W * MAP_H) / MAP_W);
 interface PlayerView {
   root: Phaser.GameObjects.Container;
   body: Phaser.GameObjects.Image;
+  mount: Phaser.GameObjects.Image;
+  ball: Phaser.GameObjects.Image;
+  drone: Phaser.GameObjects.Image;
+  shield: Phaser.GameObjects.Graphics;
   shadow: Phaser.GameObjects.Ellipse;
   label: Phaser.GameObjects.Text;
   key: string;
+  flip: boolean; // último lado (esquerda) para quando anda para cima ou para baixo
 }
+
+const MOUNT_SCALE = 0.62;
+const CHAR_SCALE = 0.42;
 
 /** Teclado lido direto do navegador (pelo KeyboardEvent.code), para respeitar a configuração de controles. */
 class KeyTracker {
@@ -121,10 +133,14 @@ export class WorldScene extends Phaser.Scene {
     tex.addCanvas("chest", chestCanvas(false));
     tex.addCanvas("chest-rare", chestCanvas(true));
     tex.addCanvas("car", carCanvas());
-    for (const k of [...POWER_KINDS, ...EQUIP_KINDS, "coin"] as PickupKind[]) {
+    for (const k of ALL_PICKUP_KINDS) {
       tex.addCanvas(`pk-${k}`, pickupCanvas(k));
       tex.addCanvas(`icon-${k}`, pickupCanvas(k, 44));
     }
+    for (const k of MOUNT_KINDS) for (let f = 0; f < 3; f++) tex.addCanvas(`mount-${k}-${f}`, mountCanvas(k, f));
+    tex.addCanvas("tatu-ball", tatuBallCanvas());
+    tex.addCanvas("drone", droneCanvas());
+    tex.addCanvas("net", netCanvas());
 
     this.cameras.main.setBackgroundColor("#2f6b3a");
     this.cameras.main.setBounds(0, 0, MAP_W * S, MAP_H * S);
@@ -194,9 +210,9 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
-  private ensureCharTexture(look: Look): string {
-    const key = lookKey(look);
-    if (!this.textures.exists(key)) this.textures.addCanvas(key, characterCanvas(look));
+  private ensureCharTexture(look: Look, facing: Facing = 0, step = 0): string {
+    const key = lookKey(look, facing, step);
+    if (!this.textures.exists(key)) this.textures.addCanvas(key, characterCanvas(look, facing, step));
     return key;
   }
 
@@ -304,40 +320,86 @@ export class WorldScene extends Phaser.Scene {
 
   private drawPlayers(players: ViewPlayer[]) {
     const seen = new Set<string>();
+    const now = this.time.now;
     for (const p of players) {
       seen.add(p.id);
       let v = this.views.get(p.id);
-      const key = this.ensureCharTexture(p.look);
       if (!v) {
         const shadow = this.add.ellipse(0, 12, 26, 9, 0x000000, 0.22);
-        const body = this.add.image(0, -4, key).setScale(0.42);
+        const mount = this.add.image(0, 2, "mount-tatu-0").setScale(MOUNT_SCALE).setVisible(false);
+        const ball = this.add.image(0, 4, "tatu-ball").setScale(0.75).setVisible(false);
+        const body = this.add.image(0, 0, this.ensureCharTexture(p.look)).setScale(CHAR_SCALE).setOrigin(0.5, CHAR_FOOT_Y / CHAR_H);
+        const shield = this.add.graphics().setVisible(false);
+        shield.lineStyle(2.5, 0xfff1c9, 0.9);
+        shield.strokeCircle(0, -10, 24);
+        shield.fillStyle(0xffe7b0, 0.16);
+        shield.fillCircle(0, -10, 24);
+        const drone = this.add.image(0, -36, "drone").setScale(0.8).setVisible(false);
         const isMe = p.id === this.state.me;
         const label = this.add
-          .text(0, -34, p.look.name, {
+          .text(0, -40, p.look.name, {
             fontFamily: "Nunito, sans-serif", fontSize: "12px", fontStyle: "bold", color: isMe ? "#fff27a" : "#ffffff",
             stroke: "#1a1d24", strokeThickness: 3,
           })
           .setOrigin(0.5, 1);
-        const root = this.add.container(0, 0, [shadow, body, label]);
+        const root = this.add.container(0, 0, [shadow, mount, ball, body, shield, drone, label]);
         this.mini?.ignore(root);
-        v = { root, body, shadow, label, key };
+        v = { root, body, mount, ball, drone, shield, shadow, label, key: "", flip: false };
         this.views.set(p.id, v);
-      }
-      if (v.key !== key) {
-        v.body.setTexture(key);
-        v.key = key;
       }
       const visible = p.alive && p.seat < 0;
       v.root.setVisible(visible);
       if (!visible) continue;
-      const moving = p.moving || !!p.hook;
-      const bob = moving ? Math.abs(Math.sin(this.time.now / 70)) * 3 : 0;
+      const moving = p.moving || !!p.hook || p.rolling;
+      if (p.dir === 1) v.flip = true;
+      else if (p.dir === 3) v.flip = false;
+      const riding = !!p.mount;
+      // montado, o personagem fica de perfil em cima do bicho
+      const facing: Facing = riding ? 1 : p.dir === 0 ? 0 : p.dir === 2 ? 2 : 1;
+      const step = moving && !riding ? (Math.floor(now / 140) % 2 ? 1 : 2) : 0;
+      const key = this.ensureCharTexture(p.look, facing, step);
+      if (v.key !== key) {
+        v.body.setTexture(key);
+        v.key = key;
+      }
+      const bob = moving ? Math.abs(Math.sin(now / 70)) * (riding ? 2 : 3) : 0;
       v.root.setPosition(p.rx * S, p.ry * S);
       v.root.setDepth(10 + p.ry);
-      v.body.y = -4 - bob;
-      v.body.setFlipX(p.dir === 1);
-      v.body.setAngle(p.stun ? Math.sin(this.time.now / 40) * 12 : moving ? Math.sin(this.time.now / 90) * 4 : 0);
-      v.root.setAlpha(p.inv ? (Math.floor(this.time.now / 100) % 2 ? 0.45 : 1) : 1);
+      v.body.setFlipX(facing === 1 && v.flip);
+
+      // montaria
+      v.mount.setVisible(riding && !p.rolling);
+      v.ball.setVisible(riding && p.rolling);
+      if (riding) {
+        const frame = moving ? (Math.floor(now / 120) % 2 ? 1 : 2) : 0;
+        v.mount.setTexture(`mount-${p.mount}-${frame}`).setFlipX(v.flip);
+        const ti = Math.floor(p.ry) * MAP_W + Math.floor(p.rx);
+        const swimming = p.mount === "capivara" && this.state.tiles[ti] === Tile.Water;
+        if (swimming) v.mount.setCrop(0, 0, 64, 30);
+        else v.mount.setCrop();
+        v.mount.y = 2 - bob * 0.5 + (swimming ? 4 : 0);
+        if (p.rolling) v.ball.setAngle(v.ball.angle + (v.flip ? -24 : 24));
+        v.body.y = (p.mount === "tucano" ? -15 : -11) - bob;
+        v.label.y = p.mount === "tucano" ? -52 : -48;
+      } else {
+        v.body.y = 4 - bob;
+        v.label.y = -40;
+      }
+      v.shadow.setSize(riding ? 38 : 26, riding ? 11 : 9);
+      v.body.setAngle(p.stun ? Math.sin(now / 40) * 12 : moving && !riding ? Math.sin(now / 90) * 4 : 0);
+      v.body.setTint(p.pepper && Math.floor(now / 120) % 2 ? 0xffb38a : 0xffffff);
+      v.root.setAlpha(p.inv ? (Math.floor(now / 100) % 2 ? 0.45 : 1) : 1);
+
+      // casca de coco (escudo) e drone
+      v.shield.setVisible(p.shield);
+      if (p.shield) v.shield.setAlpha(0.65 + Math.sin(now / 160) * 0.25);
+      const hasDrone = p.drone > 0;
+      v.drone.setVisible(hasDrone && (p.drone > 5 || Math.floor(now / 150) % 2 === 0));
+      if (hasDrone) {
+        const t = now / 420 + p.id.length;
+        v.drone.setPosition(Math.cos(t) * 20, -38 + Math.sin(t * 2) * 4);
+        v.drone.setFlipX(Math.sin(t) > 0);
+      }
     }
     for (const [id, v] of this.views) {
       if (!seen.has(id)) {
@@ -435,9 +497,14 @@ export class WorldScene extends Phaser.Scene {
       case "get":
         if (e.id === this.state.me) {
           if (e.kind === "coin") sfx.coin();
-          else if ((EQUIP_KINDS as string[]).includes(e.kind)) {
+          else if (isMountKind(e.kind)) {
+            /* o aviso vem no evento "mount" */
+          } else if (isEquipKind(e.kind)) {
             sfx.equip();
-            this.hud.toast(`${PICKUP_LABEL[e.kind]}: ${EQUIP_HELP[e.kind as EquipKind]}`, 3200);
+            this.hud.toast(`${PICKUP_LABEL[e.kind]}: ${EQUIP_HELP[e.kind]}`, 3200);
+          } else if (isBoostKind(e.kind)) {
+            sfx.equip();
+            this.hud.toast(`${PICKUP_LABEL[e.kind]}: ${BOOST_HELP[e.kind]}`, 3000);
           } else {
             sfx.power();
             this.hud.toast(PICKUP_LABEL[e.kind]);
@@ -479,6 +546,91 @@ export class WorldScene extends Phaser.Scene {
         break;
       case "car":
         break;
+      case "mount": {
+        const mine = e.id === this.state.me;
+        const p = this.state.latest?.players.find((x) => x.id === e.id);
+        if (e.on) {
+          if (mine) {
+            sfx.mount();
+            this.hud.toast(`Você montou: ${PICKUP_LABEL[e.kind]}. ${this.mountAbilityText(e.kind)}`, 3400);
+          }
+        } else {
+          if (p && me && Math.hypot(me.x - p.x, me.y - p.y) < 14) sfx.dismount();
+          if (p) this.puff(p.x, p.y, 0xd8c2a0);
+          if (mine) this.hud.toast(`Você perdeu ${mountName(e.kind)}, mas escapou da explosão!`, 2600);
+        }
+        break;
+      }
+      case "shield": {
+        const p = this.state.latest?.players.find((x) => x.id === e.id);
+        if (p) this.ring(p.x, p.y - 0.3, 0xfff1c9, 1.2, 380);
+        if (e.id === this.state.me) {
+          sfx.shield();
+          this.hud.toast("A casca de coco aguentou a explosão!", 2200);
+        }
+        break;
+      }
+      case "shout": {
+        this.ring(e.x, e.y, 0xffa52e, SHOUT_RADIUS, 420);
+        if (me && Math.hypot(me.x - e.x, me.y - e.y) < 14) sfx.shout();
+        if (me && e.id !== this.state.me && Math.hypot(me.x - e.x, me.y - e.y) <= SHOUT_RADIUS && me.stun) this.hud.toast("O grito do tucano deixou você tonto!");
+        break;
+      }
+      case "roll":
+        if (me && e.id === this.state.me) sfx.roll();
+        break;
+      case "net": {
+        const img = this.add.image(e.x * S, e.y * S, "net").setDepth(58).setScale(0.5);
+        this.mini?.ignore(img);
+        this.tweens.add({
+          targets: img, x: e.tx * S, y: e.ty * S, scale: 1, angle: 200, duration: 220,
+          onComplete: () => this.tweens.add({ targets: img, alpha: 0, delay: e.hit ? 900 : 100, duration: 300, onComplete: () => img.destroy() }),
+        });
+        if (me && Math.hypot(me.x - e.x, me.y - e.y) < 14) sfx.net();
+        if (e.hit === this.state.me) this.hud.toast("Você foi pego por uma rede!");
+        else if (e.hit && e.id === this.state.me) this.hud.toast("Pegou na rede!");
+        break;
+      }
+      case "drone": {
+        const owner = this.views.get(e.id);
+        const c = this.add.image(e.x * S + S / 2, e.y * S + S / 2, "pk-coin").setDepth(57);
+        this.mini?.ignore(c);
+        if (owner) this.tweens.add({ targets: c, x: owner.root.x, y: owner.root.y - 36, scale: 0.4, duration: 260, onComplete: () => c.destroy() });
+        else c.destroy();
+        if (e.id === this.state.me) sfx.coin();
+        break;
+      }
+    }
+  }
+
+  private mountAbilityText(k: MountKind): string {
+    const b = getBindings();
+    const act = this.hud.usingGamepad ? padActionLabel(b, "act", this.hud.playstation) : keyActionLabel(b, "act");
+    if (k === "capivara") return "Ela nada na água e aguenta uma explosão.";
+    return `${act}: ${MOUNT_HELP[k]}. Aguenta uma explosão.`;
+  }
+
+  private ring(x: number, y: number, color: number, radiusTiles: number, ms: number) {
+    const g = this.add.graphics().setDepth(57);
+    this.mini?.ignore(g);
+    const st = { r: 4 };
+    this.tweens.add({
+      targets: st, r: radiusTiles * S, duration: ms, ease: "Quad.easeOut",
+      onUpdate: () => {
+        g.clear();
+        g.lineStyle(4, color, 1 - st.r / (radiusTiles * S + 1));
+        g.strokeCircle(x * S, y * S, st.r);
+      },
+      onComplete: () => g.destroy(),
+    });
+  }
+
+  private puff(x: number, y: number, color: number) {
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const d = this.add.circle(x * S, y * S, 5, color, 0.9).setDepth(57);
+      this.mini?.ignore(d);
+      this.tweens.add({ targets: d, x: x * S + Math.cos(a) * 22, y: y * S + Math.sin(a) * 16, alpha: 0, scale: 0.4, duration: 420, onComplete: () => d.destroy() });
     }
   }
 
@@ -517,7 +669,9 @@ export class WorldScene extends Phaser.Scene {
       const b = getBindings(), ps = this.hud.playstation;
       const exit = pad ? padActionLabel(b, "act", ps) : keyActionLabel(b, "act");
       const fire = pad ? padActionLabel(b, "bomb", ps) : keyActionLabel(b, "bomb");
-      if (me.seat === 0) hint = `Você está dirigindo. ${exit} sai do carro. ${fire} buzina.`;
+      if (me.seat < 0 && me.mount) {
+        hint = me.mount === "capivara" ? "Montado na Dona Capi: ela nada na água." : `Montado ${me.mount === "tatu" ? "no Tatu Rolão" : "no Tucano Bicudo"}. ${exit} ${me.mount === "tatu" ? "rola" : "dá o grito"}.`;
+      } else if (me.seat === 0) hint = `Você está dirigindo. ${exit} sai do carro. ${fire} buzina.`;
       else if (me.seat === 1) hint = `Você é o passageiro. ${fire} solta bomba pela janela. ${exit} sai.`;
       else if (car.alive && Math.hypot(car.x - me.x, car.y - me.y) <= CAR_ENTER_DIST && (!car.driver || !car.passenger))
         hint = car.driver ? `${exit} para entrar como passageiro` : `${exit} para dirigir o carro`;
@@ -536,17 +690,18 @@ export class WorldScene extends Phaser.Scene {
 
 function keysHelp(): string {
   const b = getBindings(), L = (a: KeyAction) => keyActionLabel(b, a);
-  return `${L("up")} ${L("left")} ${L("down")} ${L("right")} andam  ·  ${L("bomb")} solta bomba  ·  ${L("use1")} e ${L("use2")} usam equipamento  ·  ${L("act")} entra no carro  ·  M som  ·  Esc menu`;
+  return `${L("up")} ${L("left")} ${L("down")} ${L("right")} andam  ·  ${L("bomb")} solta bomba  ·  ${L("use1")} e ${L("use2")} usam equipamento  ·  ${L("act")} carro ou bicho  ·  M som  ·  Esc menu`;
 }
 function padHelp(ps: boolean, full = true): string {
   const b = getBindings();
-  const base = `${padActionLabel(b, "bomb", ps)} solta bomba, ${padActionLabel(b, "use1", ps)} e ${padActionLabel(b, "use2", ps)} usam equipamento, ${padActionLabel(b, "act", ps)} entra no carro`;
+  const base = `${padActionLabel(b, "bomb", ps)} solta bomba, ${padActionLabel(b, "use1", ps)} e ${padActionLabel(b, "use2", ps)} usam equipamento, ${padActionLabel(b, "act", ps)} carro ou bicho`;
   return full ? `Analógico ou direcional anda  ·  ${base.replaceAll(", ", "  ·  ")}  ·  Start menu` : `${base}.`;
 }
 
 export class HudScene extends Phaser.Scene {
   private timer!: Phaser.GameObjects.Text;
   private stats!: Phaser.GameObjects.Text;
+  private buffs!: Phaser.GameObjects.Text;
   private coins!: Phaser.GameObjects.Text;
   private board!: Phaser.GameObjects.Text;
   private hint!: Phaser.GameObjects.Text;
@@ -573,6 +728,7 @@ export class HudScene extends Phaser.Scene {
     this.coinIcon = this.add.image(34, 34, "icon-coin").setScale(0.9);
     this.coins = this.add.text(56, 18, "0", { ...font, fontSize: "26px", fontStyle: "bold", color: "#ffd84a" });
     this.stats = this.add.text(20, 58, "", { ...font, fontSize: "13px", strokeThickness: 3 });
+    this.buffs = this.add.text(14, 100, "", { ...font, fontSize: "14px", fontStyle: "bold", strokeThickness: 3, color: "#ffe2a8" });
     this.timer = this.add.text(0, 12, "5:00", { ...font, fontSize: "30px", fontStyle: "bold" }).setOrigin(0.5, 0);
     this.board = this.add.text(0, 14, "", { ...font, fontSize: "13px", strokeThickness: 3, align: "right", lineSpacing: 2 }).setOrigin(1, 0);
     this.hint = this.add.text(0, 0, "", { ...font, fontSize: "16px", fontStyle: "bold", color: "#fff27a" }).setOrigin(0.5, 1);
@@ -656,6 +812,12 @@ export class HudScene extends Phaser.Scene {
       this.coins.setText(String(me.coins));
       this.stats.setText(`Alcance ${me.range}  ·  Bombas ${me.bombs}  ·  Vel. ${me.speed}${me.kick ? "  ·  Chute" : ""}${d.online ? `  ·  ${d.ping} ms` : ""}`);
       this.panel.width = Math.max(236, this.stats.width + 22);
+      const parts: string[] = [];
+      if (me.mount) parts.push(mountName(me.mount, true));
+      if (me.shield) parts.push("Casca de coco");
+      if (me.pepper) parts.push("Pimenta");
+      if (me.drone > 0) parts.push(`Drone ${me.drone} s`);
+      this.buffs.setText(parts.join("  ·  ")).setVisible(me.alive && parts.length > 0);
       me.eq.forEach((k, i) => {
         const slot = this.slots[i];
         if (k) {
@@ -707,4 +869,9 @@ export function startGame(parent: HTMLElement, transport: Transport, hooks: Game
       },
     },
   });
+}
+
+function mountName(k: MountKind, title = false): string {
+  const n = k === "tatu" ? "o Tatu Rolão" : k === "capivara" ? "a Dona Capi" : "o Tucano Bicudo";
+  return title ? n.slice(2) : n;
 }

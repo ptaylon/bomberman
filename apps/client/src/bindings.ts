@@ -15,7 +15,7 @@ export const ACTION_LABEL: Record<KeyAction, string> = {
   bomb: "Soltar bomba",
   use1: "Equipamento 1",
   use2: "Equipamento 2",
-  act: "Entrar e sair do carro",
+  act: "Carro e habilidade do bicho",
 };
 
 export interface Bindings {

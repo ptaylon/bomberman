@@ -17,8 +17,8 @@ export const PRESETS: Preset[] = [
   { nick: "Doutor Pavio", about: "cartola e sono", look: { body: "#ffd9b8", outfit: "#34495e", hat: 4, face: 2 } },
   { nick: "Onda", about: "fones de ouvido", look: { body: "#a3e3ff", outfit: "#1fb5b0", hat: 5, face: 0 } },
   { nick: "Lavanda", about: "cabeça livre", look: { body: "#e0c3ff", outfit: "#8a4fd8", hat: 0, face: 1 } },
-  { nick: "Chiclete", about: "boné e preguiça", look: { body: "#d9a074", outfit: "#ff6fa8", hat: 1, face: 2 } },
-  { nick: "Carvão", about: "gorro azul", look: { body: "#6e4630", outfit: "#2f7de1", hat: 2, face: 0 } },
+  { nick: "Chiclete", about: "chapéu de palha e preguiça", look: { body: "#d9a074", outfit: "#ff6fa8", hat: 6, face: 2 } },
+  { nick: "Carvão", about: "bandana azul", look: { body: "#6e4630", outfit: "#2f7de1", hat: 7, face: 0 } },
 ];
 
 let look: Look = (() => {

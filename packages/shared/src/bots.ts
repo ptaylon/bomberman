@@ -15,7 +15,7 @@ export function randomLook(rng: Rng, i: number): Look {
     name: NAMES[i % NAMES.length],
     body: rng.pick(COLORS),
     outfit: OUTFITS[i % OUTFITS.length],
-    hat: rng.int(0, 5),
+    hat: rng.int(0, 7),
     face: rng.int(0, 2),
   };
 }
