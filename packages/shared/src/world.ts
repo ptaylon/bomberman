@@ -910,9 +910,9 @@ export class World {
       this.addPickup(kind, x, y);
     } else if (roll < 0.27) {
       const w = this.rng.next();
-      const kind: BoostKind = w < 0.4 ? "shield" : w < 0.75 ? "pepper" : "drone";
+      const kind: BoostKind = w < 0.28 ? "shield" : w < 0.7 ? "pepper" : "drone";
       this.addPickup(kind, x, y);
-    } else if (roll < 0.295) {
+    } else if (roll < 0.285) {
       this.addPickup(this.rng.pick(MOUNT_KINDS), x, y);
     } else if (roll < 0.43) this.addPickup("coin", x, y, 1);
   }
@@ -947,7 +947,7 @@ export class World {
           this.addPickup(this.rng.chance(0.3) ? this.rng.pick(BOOST_KINDS) : this.rng.pick(POWER_KINDS), x, y);
         }
       }
-      if (this.rng.chance(0.12)) {
+      if (this.rng.chance(0.08)) {
         const near = this.freeCellsNear(ch.x, ch.y, 2, false).filter(([x, y]) => !this.pickupAt(x, y));
         if (near.length) {
           const [x, y] = this.rng.pick(near);

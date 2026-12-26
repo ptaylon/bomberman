@@ -187,7 +187,7 @@ export class BotManager {
     const pickupCells = new Set<number>();
     for (const pk of w.pickups.values()) {
       if (isEquipKind(pk.kind) && w.hasEquip(p, pk.kind)) continue;
-      if (isMountKind(pk.kind) && p.mount === pk.kind) continue;
+      if (isMountKind(pk.kind) && p.mount) continue; // já montado: não fica trocando de bicho
       pickupCells.add(idx(pk.x, pk.y));
     }
     const nearPickup = this.bfs(cx, cy, danger, speed, (i) => pickupCells.has(i), 14);
