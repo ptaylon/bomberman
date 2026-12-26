@@ -1,10 +1,10 @@
-import type { EquipKind, PickupKind } from "./constants.js";
+import type { EquipKind, MountKind, PickupKind } from "./constants.js";
 
 export interface Look {
   name: string;
   body: string; // cor do corpo (#rrggbb)
   outfit: string; // cor da roupa
-  hat: number; // 0 nenhum, 1 boné, 2 gorro, 3 folha, 4 cartola, 5 fones
+  hat: number; // 0 nenhum, 1 boné, 2 gorro, 3 folha, 4 cartola, 5 fones, 6 chapéu de palha, 7 bandana
   face: number; // 0 alegre, 1 decidido, 2 sonolento
 }
 
@@ -41,6 +41,11 @@ export interface PlayerSnap {
   ack: number;
   moving: boolean;
   respawnIn: number;
+  mount: MountKind | null;
+  shield: boolean;
+  pepper: boolean;
+  drone: number; // segundos restantes do drone (0 = sem drone)
+  rolling: boolean;
 }
 
 export interface BombSnap {
@@ -89,7 +94,13 @@ export type GameEvent =
   | { type: "hook"; id: string; x: number; y: number }
   | { type: "honk"; x: number; y: number }
   | { type: "car"; id: string; enter: boolean }
-  | { type: "round"; phase: "play" | "end" };
+  | { type: "round"; phase: "play" | "end" }
+  | { type: "mount"; id: string; kind: MountKind; on: boolean }
+  | { type: "shield"; id: string }
+  | { type: "shout"; id: string; x: number; y: number }
+  | { type: "roll"; id: string }
+  | { type: "net"; id: string; x: number; y: number; tx: number; ty: number; hit: string | null }
+  | { type: "drone"; id: string; x: number; y: number };
 
 export interface Snapshot {
   tick: number;

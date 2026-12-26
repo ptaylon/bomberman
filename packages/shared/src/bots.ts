@@ -1,6 +1,6 @@
 // Jogadores controlados pelo computador, para testar sozinho e completar salas.
 // Eles mandam comandos pela mesma porta que um jogador de verdade.
-import { DIRS, FLAME_TIME, FUSE, Tile, isSolidTile, isWalkableTile } from "./constants.js";
+import { DIRS, FLAME_TIME, FUSE, NET_RANGE, SHOUT_RADIUS, Tile, isEquipKind, isMountKind, isSolidTile } from "./constants.js";
 import { idx } from "./map.js";
 import { Rng } from "./rng.js";
 import type { Look, PlayerInput } from "./types.js";
@@ -15,7 +15,7 @@ export function randomLook(rng: Rng, i: number): Look {
     name: NAMES[i % NAMES.length],
     body: rng.pick(COLORS),
     outfit: OUTFITS[i % OUTFITS.length],
-    hat: rng.int(0, 5),
+    hat: rng.int(0, 7),
     face: rng.int(0, 2),
   };
 }
@@ -32,6 +32,7 @@ interface Brain {
 export class BotManager {
   private brains: Brain[] = [];
   private rng: Rng;
+  private cur: Player | null = null; // bot que está pensando agora (para saber onde ele pisa)
   constructor(private world: World, seed = 7) {
     this.rng = new Rng(seed);
   }
@@ -80,6 +81,8 @@ export class BotManager {
       input.act = true;
       return input;
     }
+    this.cur = p;
+    if (p.roll || p.stun > 0) return input; // rolando ou atordoado: espera
     b.bombCooldown -= 1 / 20;
     const cx = Math.floor(p.x), cy = Math.floor(p.y);
     const cur = idx(cx, cy);
@@ -99,6 +102,9 @@ export class BotManager {
       if (slotDet === 0) input.use1 = true;
       else input.use2 = true;
     }
+
+    // 2b) montaria e rede
+    this.useAbilities(p, cx, cy, input, danger);
 
     // 3) soltar bomba perto de caixa, baú ou rival, se houver rota de fuga
     if (b.bombCooldown <= 0 && w.activeBombs(p.id) < p.maxBombs && this.worthBombing(p, cx, cy)) {
@@ -120,6 +126,37 @@ export class BotManager {
       b.path = this.chooseGoal(p, cx, cy, danger, speed);
     }
     return this.follow(b, p, input, danger);
+  }
+
+  private useAbilities(p: Player, cx: number, cy: number, input: PlayerInput, danger: Float32Array) {
+    const w = this.world;
+    const rivals = [...w.players.values()].filter((o) => o !== p && o.alive && o.seat < 0 && o.invuln <= 0);
+    if (p.mount === "tucano" && p.mountCd <= 0) {
+      if (rivals.some((o) => Math.hypot(o.x - p.x, o.y - p.y) < SHOUT_RADIUS - 0.4) && this.rng.chance(0.4)) input.act = true;
+    } else if (p.mount === "tatu" && p.mountCd <= 0 && this.rng.chance(0.015)) {
+      // só rola se a pista à frente estiver livre e segura
+      const [dx, dy] = DIRS[p.dir];
+      let ok = true;
+      for (let k = 1; k <= 4 && ok; k++) {
+        const x = cx + dx * k, y = cy + dy * k;
+        if (!w.walkableFor(p, x, y) || w.bombAt(x, y) || danger[idx(x, y)] < Infinity) ok = false;
+      }
+      if (ok) input.act = true;
+    }
+    const slotNet = p.equip[0] === "net" ? 0 : p.equip[1] === "net" ? 1 : -1;
+    if (slotNet >= 0 && p.toolCd <= 0) {
+      const [dx, dy] = DIRS[p.dir];
+      for (let k = 1; k <= NET_RANGE; k++) {
+        const x = cx + dx * k, y = cy + dy * k;
+        const t = w.tileAt(x, y);
+        if (isSolidTile(t) || t === Tile.Crate || w.chestAt(x, y)) break;
+        if (rivals.some((o) => Math.floor(o.x) === x && Math.floor(o.y) === y)) {
+          if (slotNet === 0) input.use1 = true;
+          else input.use2 = true;
+          break;
+        }
+      }
+    }
   }
 
   private worthBombing(p: Player, cx: number, cy: number): boolean {
@@ -149,7 +186,8 @@ export class BotManager {
     const w = this.world;
     const pickupCells = new Set<number>();
     for (const pk of w.pickups.values()) {
-      if (pk.kind !== "coin" && pk.kind !== "range" && pk.kind !== "bombs" && pk.kind !== "speed" && pk.kind !== "kick" && w.hasEquip(p, pk.kind)) continue;
+      if (isEquipKind(pk.kind) && w.hasEquip(p, pk.kind)) continue;
+      if (isMountKind(pk.kind) && p.mount) continue; // já montado: não fica trocando de bicho
       pickupCells.add(idx(pk.x, pk.y));
     }
     const nearPickup = this.bfs(cx, cy, danger, speed, (i) => pickupCells.has(i), 14);
@@ -208,7 +246,8 @@ export class BotManager {
           const nx = x + dx, ny = y + dy;
           const j = idx(nx, ny);
           if (prev.has(j) || !w.inBounds(nx, ny)) continue;
-          if (!isWalkableTile(w.tileAt(nx, ny)) || w.chestAt(nx, ny) || w.bombAt(nx, ny)) continue;
+          const walk = this.cur ? w.walkableFor(this.cur, nx, ny) : w.isOpen(nx, ny);
+          if (!walk || w.bombAt(nx, ny)) continue;
           const d = danger[j];
           if (d < Infinity && d > tArrive - FLAME_TIME - 0.1 && d < tArrive + 0.35) continue;
           prev.set(j, i);

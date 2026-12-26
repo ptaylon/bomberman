@@ -1,7 +1,7 @@
 // Estado do jogo no navegador: guarda o que chegou do servidor, interpola os outros
 // jogadores (um pouco no passado) e prevê o próprio boneco na hora.
 import {
-  BASE_SPEED, DT, SPEED_STEP, decodeTiles, idx, isWalkableTile, moveOnGrid, MAP_W,
+  DT, decodeTiles, idx, moveOnGrid, speedFor, walkableForMount, MAP_W,
   type BombSnap, type CarSnap, type ChestSnap, type GameEvent, type InitPayload, type MoveCtx, type Mover,
   type PickupSnap, type PlayerInput, type PlayerSnap, type Snapshot,
 } from "@estopim/shared";
@@ -84,7 +84,7 @@ export class ClientState {
     blocked: (cx, cy, m) => {
       if (cx < 0 || cy < 0 || cx >= MAP_W || cy * MAP_W >= this.tiles.length) return true;
       const i = idx(cx, cy);
-      if (!isWalkableTile(this.tiles[i])) return true;
+      if (!walkableForMount(this.tiles[i], this.mePlayer?.mount ?? null)) return true;
       if (this.chestCells.has(i)) return true;
       const bombs = this.latest?.bombs ?? [];
       for (const b of bombs) {
@@ -100,11 +100,11 @@ export class ClientState {
   };
 
   private canPredict(p: PlayerSnap | undefined, s: Snapshot | null): boolean {
-    return !!p && !!s && s.phase === "play" && p.alive && p.seat < 0 && !p.hook && !p.stun;
+    return !!p && !!s && s.phase === "play" && p.alive && p.seat < 0 && !p.hook && !p.stun && !p.rolling;
   }
 
   private speed(p: PlayerSnap) {
-    return BASE_SPEED + p.speed * SPEED_STEP;
+    return speedFor(p.speed, p.pepper, p.mount);
   }
 
   private reconcile(s: Snapshot) {

@@ -82,4 +82,33 @@ export const sfx = {
   drop() {
     tone(180, 0.06, 0.08, "triangle");
   },
+  mount() {
+    tone(260, 0.12, 0.08, "triangle", 120);
+    tone(390, 0.18, 0.08, "triangle", 160, 0.1);
+  },
+  dismount() {
+    noise(0.25, 0.18, 1800);
+    tone(420, 0.3, 0.07, "triangle", -260);
+  },
+  shout() {
+    tone(1400, 0.08, 0.07, "square", 600);
+    tone(1800, 0.14, 0.07, "square", -500, 0.08);
+    tone(1500, 0.18, 0.05, "square", -700, 0.2);
+  },
+  roll() {
+    noise(0.35, 0.12, 400);
+    tone(140, 0.3, 0.06, "sine", 80);
+  },
+  net() {
+    tone(700, 0.15, 0.05, "sine", -400);
+    noise(0.12, 0.08, 3000);
+  },
+  shield() {
+    tone(1000, 0.25, 0.06, "sine", 600);
+    noise(0.2, 0.1, 2500);
+  },
+  build() {
+    tone(220, 0.07, 0.08, "square");
+    tone(160, 0.08, 0.08, "square", 0, 0.06);
+  },
 };

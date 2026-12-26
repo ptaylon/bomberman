@@ -63,20 +63,45 @@ export function isSolidTile(t: number): boolean {
 }
 
 export type PowerKind = "range" | "bombs" | "speed" | "kick";
-export type EquipKind = "glove" | "hook" | "detonator";
-export type PickupKind = PowerKind | EquipKind | "coin";
+/** Itens de efeito imediato ou por tempo (não ocupam espaço de equipamento). */
+export type BoostKind = "shield" | "pepper" | "drone";
+export type EquipKind = "glove" | "hook" | "detonator" | "brick" | "net";
+/** Bichos para montar. Cada um aguenta uma explosão e tem uma habilidade. */
+export type MountKind = "tatu" | "capivara" | "tucano";
+export type PickupKind = PowerKind | BoostKind | EquipKind | MountKind | "coin";
 
 export const POWER_KINDS: PowerKind[] = ["range", "bombs", "speed", "kick"];
-export const EQUIP_KINDS: EquipKind[] = ["glove", "hook", "detonator"];
+export const BOOST_KINDS: BoostKind[] = ["shield", "pepper", "drone"];
+export const EQUIP_KINDS: EquipKind[] = ["glove", "hook", "detonator", "brick", "net"];
+export const MOUNT_KINDS: MountKind[] = ["tatu", "capivara", "tucano"];
+export const ALL_PICKUP_KINDS: PickupKind[] = [...POWER_KINDS, ...BOOST_KINDS, ...EQUIP_KINDS, ...MOUNT_KINDS, "coin"];
+
+export function isEquipKind(k: string): k is EquipKind {
+  return (EQUIP_KINDS as string[]).includes(k);
+}
+export function isMountKind(k: string): k is MountKind {
+  return (MOUNT_KINDS as string[]).includes(k);
+}
+export function isBoostKind(k: string): k is BoostKind {
+  return (BOOST_KINDS as string[]).includes(k);
+}
 
 export const PICKUP_LABEL: Record<PickupKind, string> = {
   range: "Mais alcance",
   bombs: "Mais bombas",
   speed: "Mais velocidade",
   kick: "Chutar bomba",
+  shield: "Casca de coco",
+  pepper: "Pimenta",
+  drone: "Drone Colibri",
   glove: "Luva",
   hook: "Gancho",
   detonator: "Detonador",
+  brick: "Tijolo",
+  net: "Rede",
+  tatu: "Tatu Rolão",
+  capivara: "Capivara Dona Capi",
+  tucano: "Tucano Bicudo",
   coin: "Moeda",
 };
 
@@ -84,7 +109,40 @@ export const EQUIP_HELP: Record<EquipKind, string> = {
   glove: "arremessa a bomba por cima das paredes",
   hook: "puxa você até a parede à frente, por cima da água",
   detonator: "suas bombas só explodem quando você mandar",
+  brick: "levanta uma caixa no bloco à sua frente",
+  net: "joga uma rede que prende o primeiro rival à frente",
 };
+
+export const BOOST_HELP: Record<BoostKind, string> = {
+  shield: "aguenta uma explosão",
+  pepper: "corre muito por alguns segundos",
+  drone: "um drone que busca as moedas por perto",
+};
+
+export const MOUNT_HELP: Record<MountKind, string> = {
+  tatu: "rola para a frente e empurra bombas",
+  capivara: "nada na água",
+  tucano: "dá um grito que atordoa quem estiver perto",
+};
+
+// Montarias, drone e itens novos
+export const MOUNT_INVULN = 1.5; // proteção depois de perder a montaria
+export const ROLL_SPEED = 13;
+export const ROLL_DIST = 6;
+export const ROLL_COOLDOWN = 2.2;
+export const SHOUT_RADIUS = 3.5;
+export const SHOUT_STUN = 1.1;
+export const SHOUT_COOLDOWN = 4;
+export const CAPIVARA_SPEED_MUL = 0.9;
+export const PEPPER_TIME = 7;
+export const PEPPER_BONUS = 2.2; // blocos por segundo a mais
+export const DRONE_TIME = 30;
+export const DRONE_RADIUS = 3;
+export const DRONE_EVERY = 0.35;
+export const BRICK_COOLDOWN = 1.2;
+export const NET_RANGE = 7;
+export const NET_STUN = 1.6;
+export const NET_COOLDOWN = 3;
 
 // Direções: 0 baixo, 1 esquerda, 2 cima, 3 direita
 export const DIRS: ReadonlyArray<readonly [number, number]> = [

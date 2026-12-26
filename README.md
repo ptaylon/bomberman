@@ -12,10 +12,22 @@ feito para responder uma pergunta: **bombas num mundo aberto com veículos são 
 - Até 8 jogadores por sala, com bots completando a sala.
 - Bomba com pavio de 2,5 s e explosão em cruz, que quebra caixas e abre baús.
 - 4 power-ups: mais alcance, mais bombas, mais velocidade e chutar bomba.
-- 3 equipamentos, em 2 espaços (Q e E), que saem dos baús roxos:
+- 5 equipamentos, em 2 espaços (Q e E), que saem dos baús roxos:
   - **Luva:** arremessa a bomba por cima das paredes.
   - **Gancho:** puxa você até a parede, pedra ou caixa à frente, por cima da água. É o jeito de chegar à ilha do lago.
   - **Detonador:** suas bombas só explodem quando você mandar.
+  - **Tijolo:** levanta uma caixa no bloco à sua frente, para fechar caminho (ela não dá prêmio ao quebrar).
+  - **Rede:** joga uma rede em linha reta que prende o primeiro rival por 1,6 s.
+- 3 itens de efeito, que saem das caixas e baús:
+  - **Casca de coco:** aguenta uma explosão.
+  - **Pimenta:** corre muito mais por 7 s.
+  - **Drone Colibri:** um beija-flor mecânico que busca as moedas a até 3 blocos de você, por 30 s.
+- 3 bichos para montar, que às vezes aparecem ao quebrar caixas e abrir baús. Cada um aguenta uma explosão
+  (você cai do bicho e fica protegido por um instante) e tem uma habilidade no botão do carro (F ou Y):
+  - **Tatu Rolão:** rola 6 blocos para a frente e empurra a bomba que estiver no caminho.
+  - **Dona Capi (capivara):** nada na água, então chega à ilha do lago e atravessa o rio. É um pouco mais lenta.
+  - **Tucano Bicudo:** dá um grito que deixa tonto quem estiver a até 3,5 blocos.
+  Montado não dá para entrar no carro. Pegar outro bicho troca e deixa o antigo no chão.
 - Um carro para 2 pessoas: quem dirige anda rápido, o passageiro solta bombas pela janela, e o carro explode se tomar uma bomba.
 - Modo caça ao tesouro de 5 minutos, com placar no fim e volta ao lobby.
 - Quem é derrubado volta num ponto de retorno e deixa metade das moedas e um power-up no chão.
@@ -35,7 +47,7 @@ Estes são os padrões. Tudo menos Esc, M, Start e o direcional pode ser trocado
 | Setas ou WASD | Andar |
 | Espaço | Soltar bomba (no carro: passageiro solta bomba, motorista buzina) |
 | Q / E | Usar o equipamento do espaço 1 / 2 |
-| F | Entrar e sair do carro |
+| F | Entrar e sair do carro; montado, usa a habilidade do bicho |
 | M | Ligar e desligar o som |
 | Esc | Menu da partida |
 
@@ -46,7 +58,7 @@ Estes são os padrões. Tudo menos Esc, M, Start e o direcional pode ser trocado
 | Analógico esquerdo ou direcional | Andar |
 | A (Cruz no PlayStation) | Soltar bomba |
 | X ou LB / B ou RB | Usar o equipamento do espaço 1 / 2 |
-| Y (Triângulo) | Entrar e sair do carro |
+| Y (Triângulo) | Entrar e sair do carro; montado, usa a habilidade do bicho |
 | Start | Menu da partida |
 | Nos menus: direcional, A e B | Navegar, escolher e voltar |
 
